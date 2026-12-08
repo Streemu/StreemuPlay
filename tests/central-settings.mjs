@@ -18,7 +18,8 @@ function pcState() {
   s.library = { preferences: { revision: 9, steam: true, automatic: true, intervalMinutes: 5, folders: [{ path: 'D:\\Jogos', enabled: true, available: true }], excluded: [] },
     folders: [{ path: 'D:\\Jogos', enabled: true, available: true }], games: [{ id: 'g1', name: 'Alpha', origin: 'Cadastro local', enabled: true, available: true }, { id: 's1', name: 'Steam Beta', origin: 'Steam', enabled: true, available: true }],
     registrations: [], notes: ['Uma pasta demorou.'], lastScan: null, nextScan: null, busy: false, notice: '' };
-  s.pcGet = () => JSON.parse(JSON.stringify({ preferences: s.prefs, controllerOptions: { ...s.prefs.controller, launcher: { buttons: 192, gesture: 'hold', holdMs: 1000 }, mouse: { buttons: 768, gesture: 'hold', holdMs: 1000 } },
+  s.displayTarget = { status: 'ok', note: null, path: null, name: null, saved: false };
+  s.pcGet = () => JSON.parse(JSON.stringify({ preferences: s.prefs, displayTarget: s.displayTarget, controllerOptions: { ...s.prefs.controller, launcher: { buttons: 192, gesture: 'hold', holdMs: 1000 }, mouse: { buttons: 768, gesture: 'hold', holdMs: 1000 } },
     screens: [{ name: 'Tela 1', devicePath: 'D1', width: 1920, height: 1080, hz: 60, available: true }, { name: 'TV Samsung', devicePath: 'D2', width: 3840, height: 2160, hz: 120, available: true }],
     audio: [{ id: 'a1', name: 'Caixas', current: true }], controller: { kind: 'dualsense', name: 'DualSense', connected: true, note: 'USB' }, tvSetup: { lanEnabled: true, paired: false, addresses: [] } }));
   s.update = { enabled: true, version: '0.29.0', state: 'idle', latest: null, reason: null, blockers: [], portable: false, lastChecked: null, notice: null, canApply: false, working: false, upToDate: false };
@@ -136,6 +137,25 @@ await goTo('Restaurar a TV ao terminar'); await press(LEFT); assert.equal(pc.pre
 pc.prefs.revision = 40; await pick('Saída de áudio ao iniciar o jogo'); await pick('Caixas');
 assert.equal(pc.prefs.audioDeviceId, null, 'revisão velha: nada foi gravado'); assert.ok(said().includes('Outra tela mudou'), 'a mensagem explica');
 await pick('Saída de áudio ao iniciar o jogo'); await pick('Caixas'); assert.equal(pc.prefs.audioDeviceId, 'a1', 'na segunda tentativa grava com a revisão nova');
+await closeAll();
+
+// ---- Tela de jogo na Central do controle: estado com motivo, Detectar novamente, nada fixado sem escolha -------------------------------------
+pc = pcState(); pc.prefs.displayPath = 'D9'; pc.displayTarget = { status: 'off', note: 'Parece que a TV está desligada ou desconectada. Ligue a TV ou escolha outra tela.', path: null, name: 'TV Samsung', saved: true };
+await openSettings(pc); await pick('Tela e som');
+same(opts().map(label).slice(0, 3), ['Tela do jogo', 'Estado da tela', 'Detectar novamente'], 'a tela de jogo vem entre as primeiras opções, com estado e Detectar novamente');
+assert.equal(hintOf('Tela do jogo'), 'TV Samsung · indisponível', 'tela salva ausente aparece pelo nome, não pelo texto genérico');
+assert.ok(hintOf('Estado da tela').includes('TV está desligada'), 'o estado traz o motivo do PC');
+await pick('Estado da tela'); assert.ok(topRoot().querySelector('.ct-text').textContent.includes('TV está desligada'), 'OK no estado mostra o motivo completo'); key(BACK); await settle();
+await pick('Tela do jogo'); assert.ok(opts().some(o => label(o) === 'TV Samsung · indisponível'), 'a lista mostra a tela salva como indisponível'); key(BACK); await settle();
+const reads = () => pc.calls.filter(c => c.path === '/api/hub/pc-settings' && c.payload === undefined).length, before = reads();
+pc.displayTarget = { status: 'ok', note: null, path: 'D2', name: 'TV Samsung', saved: true }; pc.prefs.displayPath = 'D2';
+await pick('Detectar novamente'); assert.equal(reads(), before + 1, 'Detectar novamente relê o PC');
+assert.equal(hintOf('Estado da tela'), 'Pronta · TV Samsung'); assert.ok(said().includes('A tela de jogo está pronta'), 'a mensagem diz o resultado');
+await pick('Saída de áudio ao iniciar o jogo'); await pick('Caixas');
+assert.equal(posts(pc, /pc-settings$/).pop().payload.displayPath, 'D2', 'salvar outra opção reenvia o displayPath da preferência, sem fixar escolha');
+pc.prefs.displayPath = null; pc.displayTarget = { status: 'ok', note: null, path: 'D2', name: 'TV Samsung', saved: false };
+await pick('Detectar novamente'); await pick('Restaurar a TV ao terminar');
+assert.equal(posts(pc, /pc-settings$/).pop().payload.displayPath, null, 'Automático continua Automático ao salvar outra opção');
 await closeAll();
 
 // ---- Controle: teste com volta automática ---------------------------------------------------------------------------------------------

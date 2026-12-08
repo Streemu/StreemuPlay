@@ -256,7 +256,7 @@ async function beginCapture(prefix) {
   if(capturePrefix === prefix) { await api('/api/hub/controller-capture/cancel',{}); $(prefix+'Hint').textContent='';endCapture();return; }
   if(capturePrefix) await api('/api/hub/controller-capture/cancel',{});
   endCapture(); await api('/api/hub/controller-capture',{}); capturePrefix = prefix; $(prefix+'Record').textContent='Cancelar'; updateShortcut(prefix);
-  document.querySelectorAll('#initialSetup button[type=submit],#pcSettings button[type=submit]').forEach(n=>n.disabled=true);
+  document.querySelectorAll('#initialSetup button[type=submit],#pcSettings button[type=submit],#displayPanel select,#displayPanel button').forEach(n=>n.disabled=true);
   async function poll() {
     try {
       const state = await api('/api/hub/controller-capture');
@@ -272,7 +272,7 @@ async function beginCapture(prefix) {
 function endCapture() {
   clearTimeout(captureTimer);capturePrefix=null;
   for(const prefix of ['setupLauncherShortcut','launcherShortcut','mouseShortcut']){$(prefix+'Record').textContent='Mudar botão';if(bindings.has(prefix))updateShortcut(prefix);}
-  document.querySelectorAll('#initialSetup button[type=submit],#pcSettings button[type=submit]').forEach(n=>n.disabled=false);
+  document.querySelectorAll('#initialSetup button[type=submit],#pcSettings button[type=submit],#displayPanel select,#displayPanel button').forEach(n=>n.disabled=false);
 }
 function pointerLabels() { $('mouseSpeedValue').textContent = $('mouseSpeed').value; $('mouseDeadzoneValue').textContent = $('mouseDeadzone').value + '%'; $('mouseCurveValue').textContent = $('mouseCurve').value; }
 for (const id of ['mouseSpeed','mouseDeadzone','mouseCurve']) $(id).oninput = pointerLabels;
@@ -507,10 +507,15 @@ function renderDisplay(pc) {
     ? (target.name ? 'Jogando em ' + target.name + '.' : 'Tela de jogo pronta.')
     : (target.note || 'Escolha a tela de jogo.') + (available.length ? ' Escolha a tela abaixo.' : ' Quando ligar a tela, use Detectar novamente.');
 }
-$('gameDisplay').onchange = () => run(async () => {
-  await api('/api/hub/pc-settings', { ...pcPreferences, displayPath: $('gameDisplay').value || null });
-  await system(); notice('Tela de jogo salva.');
-});
+$('gameDisplay').onchange = async () => {
+  let saved = false;
+  await run(async () => {
+    await api('/api/hub/pc-settings', { ...pcPreferences, displayPath: $('gameDisplay').value || null });
+    saved = true; await system(); notice('Tela de jogo salva.');
+  });
+  // Falhou (ou havia outra operação): o seletor volta ao que está gravado, relendo o PC; sem resposta, ao valor que a tela já conhecia.
+  if (!saved) { try { await system(); } catch (_) { $('gameDisplay').value = pcPreferences.displayPath || ''; } }
+};
 $('displayDetect').onclick = () => run(async () => { await system(); notice('Telas conferidas novamente.'); });
 async function system() {
   const [state, pc] = await Promise.all([api('/api/status'), api('/api/hub/pc-settings')]);

@@ -67,7 +67,7 @@ public static partial class Displays
     }
     public static Func<PcPreferences> Preferences { get; set; } = () => new();
     static bool Same(string? a, string? b) => !string.IsNullOrEmpty(a) && string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
-    // Ordem: caminho exato -> mesma identidade (caminho novo) -> única tela conectada -> senão nenhuma, com o motivo.
+    // Ordem: caminho exato -> mesma identidade (caminho novo) -> (sem preferência salva) única tela/único HDMI -> senão nenhuma, com o motivo.
     // Nunca troca uma TV salva por um monitor do PC só porque a TV está desligada.
     public static TargetResolution Resolve(IEnumerable<Screen> screens, SavedTarget saved) {
         var all = screens.ToArray(); var available = all.Where(s => s.Available).ToArray();
@@ -90,17 +90,12 @@ public static partial class Displays
             if (same.Length > 1) return new(null, "ambiguous", "Há mais de uma tela do mesmo modelo conectada. Escolha a tela de jogo.");
         }
         bool known = all.Any(s => Same(s.DevicePath, saved.Path));
-        if (available.Length == 1) {
-            var only = available[0];
-            // TV/HDMI salva com identidade conhecida só aceita a MESMA identidade (já tratada acima): HDMI não prova que é a TV,
-            // então um monitor HDMI do PC nunca a substitui, nem se grava preferência nesse caso.
-            if (saved.IsTv && !string.IsNullOrEmpty(saved.Identity))
-                return new(null, "off", $"Parece que {label} está desligada ou desconectada. Ligue a TV ou escolha outra tela.");
-            return new(only, "healed", null, !known);
-        }
-        return new(null, known ? "off" : "ambiguous", known
-            ? $"{char.ToUpperInvariant(label[0])}{label[1..]} está desligada ou desconectada. Ligue-a ou escolha outra tela."
-            : "A tela de jogo salva não aparece mais. Escolha a tela de jogo.");
+        // Com preferência salva, só a MESMA identidade (tratada acima) cura o caminho. Uma única tela de outra identidade nunca assume o lugar:
+        // HDMI não prova que é a TV, e uma preferência antiga (sem identidade/tecnologia gravadas) vale o mesmo. Fica "off", sem regravar.
+        // "Tela única" só escolhe sozinha quando não há preferência salva (início da função).
+        string reason = $"{char.ToUpperInvariant(label[0])}{label[1..]} está desligada ou desconectada. Ligue-a ou escolha outra tela.";
+        if (available.Length == 1) return new(null, "off", reason);
+        return new(null, known ? "off" : "ambiguous", known ? reason : "A tela de jogo salva não aparece mais. Escolha a tela de jogo.");
     }
     public static Screen? SelectTarget(IEnumerable<Screen> screens, string? selected = null) => Resolve(screens, new SavedTarget(selected)).Screen;
     // Chamado quando a mesma tela voltou com outro caminho: o host regrava a preferência (ver Program.cs).

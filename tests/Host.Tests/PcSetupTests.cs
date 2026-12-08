@@ -108,6 +108,17 @@ static class PcSetupTests
         Check(Displays.Resolve([pc, pc2], legacy) is { Screen: null, Status: "ambiguous" }, "várias telas sem casar a salva pedem escolha");
         Check(Displays.Resolve([tv, tv with { DevicePath = newTv.Replace("UID9", "UID8") }], saved) is { Screen: null, Status: "ambiguous" }, "dois monitores do mesmo modelo são ambíguos");
         Check(Displays.Resolve([tv, tv with { DevicePath = newTv.Replace("UID9", "UID8"), Technology = 10 }], saved).Screen == tv, "tecnologia salva desempata modelos iguais");
+        // Preferência antiga (só o caminho, sem identidade/tecnologia gravadas): uma única tela de OUTRA identidade nunca cura nem regrava.
+        const string lgPath = @"\?\DISPLAY#GSM59A4#5&x#{y}";
+        var lgOnly = Displays.SavedTarget.From(new PcPreferences(DisplayPath: lgPath));
+        Check(lgOnly.Technology == null && lgOnly.Identity == "GSM59A4", "preferência antiga só tem o caminho");
+        var hdmiOther = Displays.Resolve([hdmiMonitor], lgOnly);
+        Check(hdmiOther is { Screen: null, Status: "off", Healed: false }, "TV não Samsung salva (antiga) não é trocada pela única tela de outra identidade");
+        var monitorSaved = Displays.Resolve([tv], Displays.SavedTarget.From(new PcPreferences(DisplayPath: pc.DevicePath)));
+        Check(monitorSaved is { Screen: null, Status: "off", Healed: false } && Presentation.Cable([tv], Displays.SavedTarget.From(new PcPreferences(DisplayPath: pc.DevicePath))).Available == null,
+            "monitor salvo, só a TV conectada: off recuperável (null + nota), sem regravar");
+        Check(Displays.Resolve([tv], new Displays.SavedTarget(null)) is { Screen: { } auto, Healed: false } && auto == tv, "sem preferência salva a tela única continua automática");
+        Check(Displays.Resolve([pc], new Displays.SavedTarget(@"\?\DISPLAY#DEL4321#5&gone#{x}", "DEL4321", 10, "DELL")).Healed, "mesma identidade cura");
         // Cabo: false só sem nenhuma tela; casos recuperáveis são null com nota.
         Check(Presentation.Cable([], saved).Available == false && Presentation.Cable([tv with { Available = false }], saved).Available == false, "sem tela nenhuma Cabo é indisponível");
         var offCable = Presentation.Cable([pc, tv with { Available = false }], saved);

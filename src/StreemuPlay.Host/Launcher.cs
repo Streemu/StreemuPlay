@@ -357,13 +357,18 @@ public sealed class DesktopLauncher(int port, string directory, Func<nint>? game
     }
     // Depois de restaurar/reconfirmar telas: UMA tentativa de devolver o foco de entrada ao painel (sem disputa contínua).
     public void RefocusOnce() {
-        if (window == 0 || !IsWindow(window) || !Visible || opening || closing || Focused) return;
+        var handle = window; var form = native;
+        if (handle == 0 || !IsWindow(handle) || !Visible || opening || closing || Focused) return;
         bool ok = false;
         try {
-            WindowFocus.ActivateInputWindow(window, true);
-            if (native != null) native.FocusInput().Wait(TimeSpan.FromSeconds(2));
+            WindowFocus.ActivateInputWindow(handle, true);
+            if (form != null) form.FocusInput().Wait(TimeSpan.FromSeconds(2));
             ok = Focused;
-        } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException) { }
+        } catch (Exception e) {
+            // Uma tentativa só e nunca derruba quem chamou (restaurar telas): qualquer falha vira diagnóstico.
+            RuntimeDiagnostics.Report("launcher", "refocus-after-display-change-failed", e);
+            return;
+        }
         RuntimeDiagnostics.Report("launcher", ok ? "refocus-after-display-change" : "refocus-after-display-change-failed");
     }
     // Mudança de telas (cabo HDMI, TV ligando/desligando, troca de modo): reavalia handle e posição do painel uma vez, sem disputar foco.
@@ -372,27 +377,35 @@ public sealed class DesktopLauncher(int port, string directory, Func<nint>? game
         if (watchingDisplays) return; watchingDisplays = true;
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
     }
-    void OnDisplaySettingsChanged(object? sender, EventArgs e) {
+    void OnDisplaySettingsChanged(object? sender, EventArgs e) => ScheduleReassess(1500, 5);
+    // Debounce: cada evento cancela o anterior. Se um abrir/ocultar tem o toggleGate, tenta de novo (poucas vezes) em vez de desistir.
+    void ScheduleReassess(int delay, int retries) {
         var previous = displayChange; var current = displayChange = new CancellationTokenSource(); previous?.Cancel();
         _ = Task.Run(async () => {
-            try { await Task.Delay(1500, current.Token); await ReassessAfterDisplayChange(current.Token); }
+            try {
+                await Task.Delay(delay, current.Token);
+                bool done = await ReassessAfterDisplayChange(current.Token);
+                if (!done && retries > 0 && watchingDisplays && ReferenceEquals(displayChange, current) && !current.IsCancellationRequested) ScheduleReassess(1500, retries - 1);
+                else if (!done) RuntimeDiagnostics.Report("launcher", "realign-skipped-busy");
+            }
             catch (OperationCanceledException) { }
             catch (Exception error) { RuntimeDiagnostics.Report("launcher", "display-change-failed", error); }
         });
     }
-    async Task ReassessAfterDisplayChange(CancellationToken cancel) {
-        if (window == 0) return;
+    // Falso: o toggleGate estava ocupado e a reavaliação não aconteceu (quem chamou agenda outra).
+    async Task<bool> ReassessAfterDisplayChange(CancellationToken cancel) {
+        if (window == 0) return true;
         // Tudo sob o toggleGate: abrir/ocultar em curso já posiciona o painel, e ninguém lê um handle sendo descartado.
-        if (!await toggleGate.WaitAsync(0, cancel)) return;
+        if (!await toggleGate.WaitAsync(0, cancel)) return false;
         try {
             var lost = window;
-            if (lost == 0) return;
+            if (lost == 0) return true;
             if (!IsWindow(lost)) {
                 // Handle inválido: descarta (NativeDesktop.Dispose fecha o Form na thread da UI) para a próxima abertura recapturar.
                 RuntimeDiagnostics.Report("launcher", "window-lost-after-display-change");
-                var dead = native; native = null; window = 0; dead?.Dispose(); return;
+                var dead = native; native = null; window = 0; dead?.Dispose(); return true;
             }
-            if (!Visible || opening || closing) return;
+            if (!Visible || opening || closing) return true;
             System.Drawing.Rectangle bounds;
             bool tvChosen = Displays.SavedTarget.From(Displays.Preferences()).Chosen, tvReady = false;
             using (WindowFocus.PhysicalCoordinates()) {
@@ -403,12 +416,13 @@ public sealed class DesktopLauncher(int port, string directory, Func<nint>? game
             }
             // Com TV salva que ainda não está pronta (troca de modo em curso), nunca levar o painel para o monitor do PC:
             // aguarda o próximo DisplaySettingsChanged. Só sem TV escolhida o painel segue a tela principal.
-            if (tvChosen && !tvReady) { RuntimeDiagnostics.Report("launcher", "realign-skipped-tv-not-ready"); return; }
-            if (WindowFocus.MatchesBounds(window, bounds)) return;
+            if (tvChosen && !tvReady) { RuntimeDiagnostics.Report("launcher", "realign-skipped-tv-not-ready"); return true; }
+            if (WindowFocus.MatchesBounds(window, bounds)) return true;
             if (native != null) await native.Align(bounds);
             else { using var dpi = WindowFocus.PhysicalCoordinates(); SetWindowPos(window, 0, bounds.X, bounds.Y, bounds.Width, bounds.Height, 0x4034); }
             RuntimeDiagnostics.Report("launcher", WindowFocus.MatchesBounds(window, bounds) ? "realigned-after-display-change" : "realign-after-display-change-failed");
         } finally { toggleGate.Release(); }
+        return true;
     }
     public void AlignToTv() {
         using var dpi = WindowFocus.PhysicalCoordinates();

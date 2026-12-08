@@ -196,10 +196,17 @@
   addSection({ id: 'folders', label: 'Pastas e busca', hint: function () { var state = C.snapshot(); return state ? (state.folders || []).length + ((state.folders || []).length === 1 ? ' pasta' : ' pastas') : ''; }, open: foldersScreen });
 
   // ---- Tela e som (C1, C2, C12) -----------------------------------------------------------------------------------------
+  // Estado da tela de jogo que o PC resolveu (displayTarget): ok/healed = pronta; off/ambiguous/none/unset trazem o motivo em `note`.
+  function displayTarget(data) { return data.displayTarget || { status: 'ok' }; }
+  function displayReady(data) { var t = displayTarget(data); return t.status === 'ok' || t.status === 'healed'; }
+  function displayReason(data) {
+    var t = displayTarget(data);
+    return t.note || (t.status === 'off' ? 'A tela de jogo salva está desligada ou desconectada. Ligue-a ou escolha outra tela.' : 'Escolha a tela de jogo.');
+  }
   function screenName(p, data) {
     if (!p.displayPath) return 'Automático';
     var at = (data.screens || []).filter(function (x) { return x.available; }).findIndex(function (x) { return x.devicePath === p.displayPath; });
-    return at === -1 ? 'Tela salva indisponível' : (at + 1) + ' · ' + data.screens.filter(function (x) { return x.available; })[at].name;
+    return at === -1 ? ((displayTarget(data).name || 'Tela salva') + ' · indisponível') : (at + 1) + ' · ' + data.screens.filter(function (x) { return x.available; })[at].name;
   }
   function audioName(p, data) {
     if (!p.audioDeviceId) return 'Automático';
@@ -213,15 +220,28 @@
       var data = pc.data, p = data.preferences;
       return [
         { id: 'display', label: 'Tela do jogo', hint: screenName(p, data), onPick: askDisplay },
+        { id: 'displayState', label: 'Estado da tela', hint: displayReady(data) ? (displayTarget(data).name ? 'Pronta · ' + displayTarget(data).name : 'Pronta') : displayReason(data), onPick: showDisplayState },
+        { id: 'displayDetect', label: 'Detectar novamente', hint: 'Confere as telas ligadas agora', onPick: detectDisplays },
         { id: 'audio', label: 'Saída de áudio ao iniciar o jogo', hint: audioName(p, data), onPick: askAudio },
         { id: 'restore', label: 'Restaurar a TV ao terminar', hint: onOff(p.restoreTvState), onPick: function () { save({ restoreTvState: !p.restoreTvState }, 'Preferência salva.'); }, onAdjust: function (d) { save({ restoreTvState: d > 0 }, 'Preferência salva.'); } }
       ];
     }
     function save(change, text) { return s.work(function () { return savePc(change).then(function () { s.repaint(); s.say(text); }); }, 'Salvando…'); }
+    function showDisplayState() {
+      var data = pc.data, ready = displayReady(data);
+      var t = textScreen({ id: 'central-display-state', title: 'Tela de jogo', lines: [{ text: ready ? 'A tela de jogo está pronta.' : displayReason(data), big: true },
+        { text: ready ? screenName(data.preferences, data) : 'Ligue ou conecte a tela e use Detectar novamente, ou escolha outra em Tela do jogo.' }], origin: Ui.config.current() });
+      t.done.then(function () { if (!s.closed) s.rowList.focus(); });
+    }
+    function detectDisplays() {
+      s.work(function () {
+        return loadPc().then(function (data) { s.repaint(); s.say(displayReady(data) ? 'Telas conferidas. A tela de jogo está pronta.' : displayReason(data), !displayReady(data)); });
+      }, 'Conferindo as telas…');
+    }
     function askDisplay() {
       var data = pc.data, p = data.preferences, options = [{ id: 'auto', label: 'Automático · tela única ou único HDMI', checked: !p.displayPath }];
       (data.screens || []).filter(function (x) { return x.available; }).forEach(function (x, i) { options.push({ id: x.devicePath, label: (i + 1) + ' · ' + x.name, hint: x.width + ' × ' + x.height + ' · ' + Math.round(x.hz) + ' Hz', checked: x.devicePath === p.displayPath }); });
-      if (p.displayPath && !(data.screens || []).some(function (x) { return x.available && x.devicePath === p.displayPath; })) options.push({ id: p.displayPath, label: 'Tela salva indisponível', hint: 'Reconecte ou escolha outra', checked: true });
+      if (p.displayPath && !(data.screens || []).some(function (x) { return x.available && x.devicePath === p.displayPath; })) options.push({ id: p.displayPath, label: (displayTarget(data).name || 'Tela salva') + ' · indisponível', hint: displayReady(data) ? 'Reconecte ou escolha outra' : displayReason(data), checked: true });
       C.choose({ title: 'Tela do jogo', subtitle: 'Onde o jogo abre quando você inicia uma sessão.', options: options, selected: p.displayPath || 'auto', origin: Ui.config.current() }).then(function (id) {
         if (!id || s.closed) { s.rowList.focus(); return; }
         save({ displayPath: id === 'auto' ? null : id }, 'Tela do jogo atualizada.');
