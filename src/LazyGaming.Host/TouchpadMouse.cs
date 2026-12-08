@@ -5,7 +5,7 @@ public sealed class TouchpadMouse(Func<bool> sessionActive, Action<bool>? feedba
     readonly ControllerProcessor processor = new();
     public ShortcutCapture Capture { get; } = new();
     readonly IControllerSource controllerSource = source ?? new WindowsControllerSource(() => preferences?.Invoke().ControllerSource ?? "auto");
-    readonly IMouseOutput mouseOutput = mouse ?? new WindowsMouseOutput();
+    readonly IMouseOutput mouseOutput = mouse ?? new WindowsMouseOutput((error, sent, expected) => diagnostic?.Invoke("sendinput-failed-" + error, null));
     public bool Enabled => processor.Enabled;
     volatile bool connected, touchAvailable, microphoneAvailable, validReport;
     public ControllerDetection Detection => PcSetup.Controller(connected && validReport ? adapterId : null, touchAvailable, microphoneAvailable, adapterBrand);
@@ -16,7 +16,7 @@ public sealed class TouchpadMouse(Func<bool> sessionActive, Action<bool>? feedba
     int resetNavigation;
     public void ResetNavigation() => Interlocked.Exchange(ref resetNavigation, 1);
     public object Status => new { enabled = Enabled, connected, touchAvailable, adapterId, swapConfirmBack = preferences != null && SafeSwap(), released = Released, navigationArmed = processor.NavigationArmed, panelEligible = navigationActive?.Invoke() == true, reportBytes, reportId,
-        reportAgeMs = lastReport == 0 ? (long?)null : Environment.TickCount64 - Interlocked.Read(ref lastReport), issue };
+        mouseIssue = (mouseOutput as WindowsMouseOutput)?.Issue, reportAgeMs = lastReport == 0 ? (long?)null : Environment.TickCount64 - Interlocked.Read(ref lastReport), issue };
     // Nunca deixar o botão esquerdo preso: soltar antes de descartar o estado do controle.
     void ResetProcessor(long now) { if (processor.Dragging) try { mouseOutput.Send(new("left-up")); } catch { } processor.Reset(now); }
     bool SafeSwap() { try { return PcSetup.Effective(preferences!(), Detection).SwapConfirmBack; } catch { return false; } }

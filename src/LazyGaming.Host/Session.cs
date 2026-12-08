@@ -34,8 +34,13 @@ public interface ISessionPlatform
     void SelectAudio(string id);
     void RestoreAudio(string[] ids);
 }
-public sealed class NativeSessionPlatform(Func<nint>? gameWindow = null, Action? alignLauncher = null) : ISessionPlatform
+// Painel do launcher visto pela sessão: fora do Capture/Restore das janelas e, se tinha foco, uma única tentativa de devolvê-lo.
+public sealed record PanelHooks(Func<nint> Window, Func<bool> Focused, Action RefocusOnce);
+public sealed class NativeSessionPlatform(Func<nint>? gameWindow = null, Action? alignLauncher = null, PanelHooks? panel = null) : ISessionPlatform
 {
+    nint[] Excluded() => [gameWindow?.Invoke() ?? 0, panel?.Window() ?? 0];
+    bool PanelHadFocus() { try { return panel?.Focused() == true; } catch { return false; } }
+    void RefocusPanel(bool had) { if (had) try { panel?.RefocusOnce(); } catch (Exception e) { RuntimeDiagnostics.Report("launcher", "refocus-failed", e); } }
     public bool KeepAudio => Displays.Preferences().AudioDeviceId == "keep";
     public AudioDevice? SessionAudio(List<AudioDevice> devices) {
         var id = Displays.Preferences().AudioDeviceId;
@@ -51,22 +56,30 @@ public sealed class NativeSessionPlatform(Func<nint>? gameWindow = null, Action?
     public bool TvReady() => Displays.TvReady();
     public bool DesktopTvReady() => Displays.TvReady();
     public void PrepareDesktop(Displays.Snapshot original) {
-        using var focus = WindowFocus.KeepAcrossDisplayChange();
-        initialWindows ??= DesktopWindows.Capture(gameWindow?.Invoke() ?? 0);
-        Displays.PrepareDesktop(original, alignLauncher);
+        bool had = PanelHadFocus();
+        using (WindowFocus.KeepAcrossDisplayChange()) {
+            initialWindows ??= DesktopWindows.Capture(Excluded());
+            Displays.PrepareDesktop(original, alignLauncher);
+        }
+        RefocusPanel(had);
     }
-    public void ReconfirmDesktop() => initialWindows?.Restore();
+    public void ReconfirmDesktop() { bool had = PanelHadFocus(); initialWindows?.Restore(); RefocusPanel(had); }
     public void ConfigureMonitors(Displays.Snapshot original, bool enabled) {
-        using var focus = WindowFocus.KeepAcrossDisplayChange();
-        using var placement = WindowFocus.KeepGamePlacement(gameWindow);
-        Displays.ConfigureMonitors(original, enabled, () => { placement.Restore(); alignLauncher?.Invoke(); });
+        bool had = PanelHadFocus();
+        using (WindowFocus.KeepAcrossDisplayChange())
+        using (var placement = WindowFocus.KeepGamePlacement(gameWindow))
+            Displays.ConfigureMonitors(original, enabled, () => { placement.Restore(); alignLauncher?.Invoke(); });
+        RefocusPanel(had);
     }
     public void RestoreDisplays(Displays.Snapshot snapshot) {
-        using var focus = WindowFocus.KeepAcrossDisplayChange();
-        using var windows = DesktopWindows.Capture();
-        Displays.Restore(snapshot);
-        windows.Restore();
-        initialWindows = null;
+        bool had = PanelHadFocus();
+        using (WindowFocus.KeepAcrossDisplayChange()) {
+            using var windows = DesktopWindows.Capture(Excluded()); // o painel nunca é capturado nem reposicionado: ele acompanha a tela por AlignToTv
+            Displays.Restore(snapshot);
+            windows.Restore();
+            initialWindows = null;
+        }
+        RefocusPanel(had);
     }
     public void RestoreSessionDisplays(Displays.Snapshot snapshot) => RestoreDisplays(Displays.RestorePlan(snapshot, Displays.Preferences().RestoreTvState));
     public List<AudioDevice> ListAudio() => Audio.List();

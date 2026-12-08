@@ -12,13 +12,13 @@ function fixture(desktop = false, libraryGames = []) {
   Object.defineProperty(elements.launchChoiceButtons,'innerHTML',{set(){this.children=[];}});
   elements.launchChoiceButtons.appendChild=function(button){this.children.push(button);};
   const previous = {id:'tile',isConnected:true};
-  const waiting = {}, calls = [];
+  const waiting = {}, calls = [], timers = [];
   const ctx = {desktop,libraryGames,base:'http://pc',presentationCache:{},presentationRequests:{},presentationOrigin:'',presentationEpoch:0,transportTicket:0,lastNavigationAt:0,
     controllerFocus:previous,document:{activeElement:previous,createElement(){return {attributes:{},setAttribute(k,v){this.attributes[k]=v;}};}},$:id=>elements[id],Date:class extends Date {static now(){return now;}},
-    focusControl(element){ctx.controllerFocus=element;},reportStreamClient:async()=>{},
+    focusControl(element){ctx.controllerFocus=element;},reportStreamClient:async()=>{},timers,setTimeout(fn,ms){timers.push({fn,ms});return timers.length;},
     api(path){calls.push(path);return new Promise((resolve,reject)=>waiting[path]={resolve,reject});}};
   vm.createContext(ctx);vm.runInContext(code,ctx);
-  return {ctx,elements,calls,waiting,advance:ms=>now+=ms};
+  return {ctx,elements,calls,waiting,timers,advance:ms=>now+=ms};
 }
 let f=fixture(), result=f.ctx.choosePresentation();
 assert.equal(f.elements.transport.hidden,false,'diálogo aparece no mesmo clique, antes de respostas de rede');
@@ -79,3 +79,17 @@ assert.equal(f.elements.chooseCable.hidden,false);assert.equal(f.elements.choose
 assert.match(f.elements.transportNote.textContent,/Encerrar Risk of Rain 2 e abrir Wilds\?.*Central do PC/);
 f.elements.cancelTransport.onclick();assert.equal(await result,null);
 console.log('PASS: launcher PC confirma iniciar/trocar sem Cabo/Stream; TV mantém seletor.');
+
+// TV: Cabo nunca some. Sem tela (false) ou recuperável (null) fica visível, desabilitado e com a nota; a reconferência liga o botão quando a tela volta.
+for (const available of [false, null]) {
+  f=fixture(false);result=f.ctx.choosePresentation({id:'wilds',name:'Wilds'});
+  f.waiting['/api/presentation/cable'].resolve({available,note:'Parece que a TV está desligada. Ligue a TV ou escolha outra tela.'});await flush();
+  assert.equal(f.elements.chooseCable.hidden,false,'Cabo indisponível continua visível na TV');assert.equal(f.elements.chooseCable.disabled,true);
+  assert.match(f.elements.transportNote.textContent,/TV está desligada/);
+  assert.ok(f.timers.length>0,'reconferência agendada enquanto o diálogo está aberto');
+  delete f.waiting['/api/presentation/cable'];f.advance(20000);f.timers.shift().fn();await flush();
+  f.waiting['/api/presentation/cable'].resolve({available:true,note:null});await flush();
+  assert.equal(f.elements.chooseCable.disabled,false,'Cabo liga sozinho quando a tela volta');
+  f.elements.cancelTransport.onclick();await result;
+}
+console.log('PASS: TV mostra Cabo desabilitado com nota (sem tela ou recuperável) e liga após reconferir.');

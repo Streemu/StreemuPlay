@@ -105,3 +105,20 @@ resume.presentationMode = 'stream'; resume.api = async path => resumeCalls.push(
 resume.showStream = async () => resumeCalls.push(['stream']); resumeCalls.length = 0; await resume.playSelected();
 assert.deepEqual(resumeCalls.map(c => c[0]), ['/api/games/wilds/focus', 'stream'], 'retomar Stream não prepara HDMI');
 console.log('PASS: jogar/retomar Stream faz motor integrado sem entrar no HDMI.');
+
+// Cabo nunca some da TV: erro de rede devolve "recuperável" (null) com nota, e o diálogo mantém o botão visível e desabilitado.
+{
+  const availability = app.slice(app.indexOf('function presentationAvailability(kind)'), app.indexOf('function warmPresentation'));
+  const net = { presentationOrigin: 'x', base: 'x', presentationCache: {}, presentationRequests: {}, presentationEpoch: 0, reportStreamClient: async () => {},
+    api: async () => { throw Error('rede'); }, Date, Promise, Error };
+  vm.createContext(net); vm.runInContext(availability, net);
+  const cable = await net.presentationAvailability('cable');
+  assert.equal(cable.available, null, 'erro de rede no Cabo é recuperável, não "indisponível"');
+  assert.ok(/Cabo/.test(cable.note) && /tentar de novo/.test(cable.note));
+  assert.equal(Object.keys(net.presentationCache).length, 0, 'falha de verificação não fica em cache');
+  const stream = await net.presentationAvailability('stream'); assert.equal(stream.available, false);
+  const render = app.slice(app.indexOf('function render() {', app.indexOf('function choosePresentation(')), app.indexOf("$('chooseCable').onclick"));
+  assert.ok(render.includes("$('chooseCable').hidden = false;") && !render.includes("hidden = !simple"), 'Cabo desabilitado com nota em vez de oculto');
+  assert.ok(/cable\.available !== true/.test(render));
+  console.log('PASS: Cabo indisponível aparece desabilitado com nota; erro de rede não esconde nem fica em cache.');
+}

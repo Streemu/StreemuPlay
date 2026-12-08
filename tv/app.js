@@ -282,7 +282,7 @@ async function choosePresentation(game, onChoice) {
     }
     function render() {
       if (ticket !== transportTicket) return;
-      $('chooseCable').hidden = !simple && !!cable && cable.available === false;
+      $('chooseCable').hidden = false; // Cabo nunca some: indisponível fica desabilitado, com a nota do motivo.
       $('chooseCable').disabled = !cable || cable.available !== true || (choices.length > 0 && !selected);
       $('chooseStream').disabled = !stream || stream.available !== true || (choices.length > 0 && !selected);
       $('transportNote').textContent = simple
@@ -304,6 +304,15 @@ async function choosePresentation(game, onChoice) {
       if (saved && Date.now() - saved.at < 10000) { if (kind === 'cable') cable = saved.value; else stream = saved.value; render(); }
       presentationAvailability(kind).then(function (value) { if (kind === 'cable') cable = value; else stream = value; render(); });
     });
+    // Cabo recuperável (tela desligada, rede instável): confere de novo algumas vezes enquanto o diálogo está aberto.
+    (function retryCable(left) {
+      if (!left) return;
+      setTimeout(function () {
+        if (ticket !== transportTicket || $('transport').hidden || (cable && cable.available === true)) return;
+        delete presentationCache.cable; delete presentationRequests.cable;
+        presentationAvailability('cable').then(function (value) { if (ticket !== transportTicket) return; cable = value; render(); retryCable(left - 1); });
+      }, 4000);
+    })(3);
   });
 }
 function presentationAvailability(kind) {
@@ -316,7 +325,7 @@ function presentationAvailability(kind) {
     await reportStreamClient();
     if (epoch !== presentationEpoch) throw Error('A conexão mudou. Tente novamente.');
     return (await api('/api/presentation')).stream;
-  })().catch(function () { return { available: false, note: 'Não foi possível verificar ' + (kind === 'cable' ? 'Cabo' : 'Stream') + '. Feche e tente novamente.' }; });
+  })().catch(function () { return { available: kind === 'cable' ? null : false, note: 'Não foi possível verificar ' + (kind === 'cable' ? 'Cabo' : 'Stream') + (kind === 'cable' ? '. Confira a conexão com o PC; vou tentar de novo.' : '. Feche e tente novamente.') }; });
   presentationRequests[kind] = request.then(function (value) {
     if (epoch === presentationEpoch) {
       if (value.available === true || !value.note || value.note.indexOf('Não foi possível verificar') !== 0) presentationCache[kind] = { at: Date.now(), value: value };

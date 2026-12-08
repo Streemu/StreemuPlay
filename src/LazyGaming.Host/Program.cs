@@ -229,6 +229,13 @@ builder.WebHost.ConfigureKestrel(k => { k.Limits.MaxRequestBodySize = 8192; k.Li
 var security = new Security(data);
 var localCommands = new LocalCommands(data);
 Displays.Preferences = () => pcPreferences.Current;
+// A mesma tela voltou com outro caminho (porta/reconexão): regrava só o destino, sem mexer no resto da configuração.
+Displays.TargetRemembered = screen => {
+    var current = pcPreferences.Current;
+    if (string.Equals(current.DisplayPath, screen.DevicePath, StringComparison.OrdinalIgnoreCase)) return;
+    pcPreferences.Save(current with { DisplayPath = screen.DevicePath, DisplayName = screen.Name, DisplayIdentity = screen.Identity, DisplayTechnology = screen.Technology });
+    RuntimeDiagnostics.Report("display", "target-path-updated", detail: new { name = screen.Name, identity = screen.Identity });
+};
 var hubSession = new HubSession();
 var reopenAvailable = !test && DesktopReopen.Register();
 var pairingRecovery = new PairingRecovery(data);
@@ -236,8 +243,11 @@ var library = new GameLibrary(data, test && !preview);
 var artwork = new ArtworkStore(library);
 IGamePlatform platform = test ? new SimulatedGames() : new WindowsGames(library, data);
 var desktop = new DesktopLauncher(port, data, () => test ? 0 : WindowFocus.GameWindow(library));
+if (!test) desktop.WatchDisplayChanges();
+Displays.ExcludedFromCapture = () => [desktop.Handle];
 if (platform is WindowsGames windowsGames) windowsGames.MenuVisible = () => desktop.Visible;
-IGameEnvironment environment = new TransportEnvironment(test ? new SimulatedEnvironment() : new TvSession(data, new NativeSessionPlatform(() => WindowFocus.GameWindow(library), desktop.AlignToTv)), data);
+IGameEnvironment environment = new TransportEnvironment(test ? new SimulatedEnvironment() : new TvSession(data, new NativeSessionPlatform(() => WindowFocus.GameWindow(library), desktop.AlignToTv,
+    new PanelHooks(() => desktop.Handle, () => desktop.Focused, desktop.RefocusOnce))), data);
 // Com live do Streemu no ar o launcher não troca monitores nem áudio padrão (ponte com o Streemu, P2). Testes não olham processos reais.
 using var streemuBridge = test ? null : new StreemuBridge();
 if (streemuBridge != null) { environment = new LiveAwareEnvironment(environment, streemuBridge.Guard, controller: streemuBridge); streemuBridge.Start(); }
@@ -260,7 +270,8 @@ using var feedback = test ? null : new ControllerFeedback();
 var dependencyNotices = new NoticePolicy();
 var controllerDiagnosticGate = new object();
 var steamGuard = new SteamGuideGuard(() => library.SteamPath);
-var touchpad = new TouchpadMouse(() => !test && (environment.Active || desktop.AcceptsControllerInput), value => feedback?.Notify(value), () => { _ = Task.Run(async () => { try { await OpenConfiguredLauncher(); } catch (InvalidOperationException e) { feedback?.NotifyMessage(e.Message); } catch { feedback?.NotifyMessage("Não foi possível abrir o painel. Tente novamente."); } }); }, () => desktop.AcceptsControllerInput, controllerKeys.Push, preferences: () => pcPreferences.Current, diagnostic: ControllerDiagnostic);
+// Modo mouse independe de sessão, foco ou visibilidade do painel (pedido de 08/12/2026): só a navegação do painel exige foco.
+var touchpad = new TouchpadMouse(() => !test, value => feedback?.Notify(value), () => { _ = Task.Run(async () => { try { await OpenConfiguredLauncher(); } catch (InvalidOperationException e) { feedback?.NotifyMessage(e.Message); } catch { feedback?.NotifyMessage("Não foi possível abrir o painel. Tente novamente."); } }); }, () => desktop.AcceptsControllerInput, controllerKeys.Push, preferences: () => pcPreferences.Current, diagnostic: ControllerDiagnostic);
 desktop.ControllerReleased = () => test || touchpad.Released;
 desktop.ResetInput = () => { controllerKeys.Clear(); touchpad.ResetNavigation(); };
 desktop.FocusIssue = message => { RuntimeDiagnostics.Report("launcher", "focus-failed", detail: new { message }); feedback?.NotifyMessage(message); };
@@ -543,15 +554,25 @@ app.MapPost("/api/hub/activity", (HttpContext ctx) => {
         return Results.BadRequest(new { error = "Escolha ativar ou pausar." });
     SetActivity(enabled.GetBoolean()); return Results.Ok(new { enabled = pcPreferences.Current.Enabled });
 });
-app.MapGet("/api/hub/pc-settings", () => Results.Ok(new {
-    preferences = pcPreferences.Current,
-    controllerOptions = PcSetup.Effective(pcPreferences.Current,touchpad.Detection), reopenAvailable,
-    screens = test ? new List<Displays.Screen>() : Displays.List(),
-    audio = test ? new List<AudioDevice>() : Audio.List(),
-    controller = touchpad.Detection,
-    tvSetup = new { lanEnabled = lan, commandLineLan = args.Contains("--lan"), paired = security.Paired,
-        addresses = lan ? lanAddresses.Select(a => $"http://{a.Address}:{port}").ToArray() : [] }
-}));
+List<Displays.Screen> PcScreens() => test ? new List<Displays.Screen>() : Displays.List();
+// Estado da tela de jogo para a Central: resolve (e regrava o caminho se a mesma tela voltou) sem nunca reabrir o primeiro uso.
+object DisplayTarget(List<Displays.Screen> screens) {
+    var result = test ? Displays.Resolve(screens, Displays.SavedTarget.From(pcPreferences.Current)) : Displays.ResolveSaved(screens);
+    var saved = Displays.SavedTarget.From(pcPreferences.Current);
+    return new { status = result.Status, note = result.Note, path = result.Screen?.DevicePath, name = result.Screen?.Name ?? saved.Name, saved = saved.Chosen };
+}
+app.MapGet("/api/hub/pc-settings", () => {
+    var screens = PcScreens(); var target = DisplayTarget(screens); // antes das preferências: pode regravar o caminho
+    return Results.Ok(new {
+        preferences = pcPreferences.Current,
+        controllerOptions = PcSetup.Effective(pcPreferences.Current,touchpad.Detection), reopenAvailable,
+        screens, displayTarget = target,
+        audio = test ? new List<AudioDevice>() : Audio.List(),
+        controller = touchpad.Detection,
+        tvSetup = new { lanEnabled = lan, commandLineLan = args.Contains("--lan"), paired = security.Paired,
+            addresses = lan ? lanAddresses.Select(a => $"http://{a.Address}:{port}").ToArray() : [] }
+    });
+});
 app.MapGet("/api/hub/controller", () => Results.Ok(new {
     controller=touchpad.Detection,
     controllerOptions=PcSetup.Effective(pcPreferences.Current,touchpad.Detection),
@@ -567,7 +588,7 @@ app.MapPost("/api/hub/pc-settings", async (HttpContext ctx) => {
             throw new InvalidOperationException("A tela escolhida está desconectada.");
         if (!test && value.AudioDeviceId is { Length: > 0 } and not "keep" && !Audio.List().Any(d => d.Id == value.AudioDeviceId))
             throw new InvalidOperationException("A saída de áudio está desconectada.");
-        pcPreferences.Save(value with { Enabled = pcPreferences.Current.Enabled, SetupCompleted = pcPreferences.Current.SetupCompleted,
+        pcPreferences.Save(PcSetup.WithDisplay(value, pcPreferences.Current, test ? [] : Displays.List()) with { Enabled = pcPreferences.Current.Enabled, SetupCompleted = pcPreferences.Current.SetupCompleted,
             SamsungHintDismissed = pcPreferences.Current.SamsungHintDismissed, TvAutoInstall = pcPreferences.Current.TvAutoInstall,
             TizenToolsPath = pcPreferences.Current.TizenToolsPath, TvAddress = pcPreferences.Current.TvAddress, TvSetupResume = pcPreferences.Current.TvSetupResume });
     });
@@ -582,7 +603,7 @@ object SetupSnapshot() {
     return new { preferences, screens, audio = SetupAudio(), controller = touchpad.Detection,
         controllerOptions = PcSetup.Effective(preferences,touchpad.Detection), reopenAvailable,
         defaultControllerOptions = PcSetup.Defaults(touchpad.Detection,preferences.ControllerSource),
-        displayPath = preferences.DisplayPath ?? Displays.SelectTarget(screens)?.DevicePath,
+        displayPath = Displays.Resolve(screens, Displays.SavedTarget.From(preferences)).Screen?.DevicePath ?? preferences.DisplayPath,
         onlyGameDisplay = !environment.DisplayControls.MonitorsEnabled,
         samsungHint = PcSetup.SuggestSamsung(screens,preferences,security.Paired),
         tvSetupResume = preferences.TvSetupResume,

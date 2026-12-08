@@ -87,6 +87,10 @@ try{
  const changed=await hub('/api/hub/pc-settings',{...setup.preferences,displayPath:'fixture-screen',restoreTvState:false,controllerSource:'xinput',controller:{sensitivity:1400}});
  assert.equal(changed.response.status,200,JSON.stringify(changed.value));
  assert.equal((await hub('/api/hub/pc-settings')).value.preferences.controller.sensitivity,1400);
+ const afterChange=(await hub('/api/hub/pc-settings')).value;
+ assert.ok(afterChange.displayTarget && typeof afterChange.displayTarget.status==='string','Central recebe o estado da tela de jogo');
+ assert.equal(afterChange.preferences.setupCompleted,setup.preferences.setupCompleted,'tela ausente/trocada nunca altera o uso inicial');
+ assert.equal(afterChange.preferences.displayPath,'fixture-screen','caminho salvo preservado mesmo sem a tela na lista');
  assert.equal((await hub('/api/hub/activity',{enabled:false})).response.status,200);
  assert.equal((await hub('/api/status')).value.enabled,false);
  assert.equal((await signed('/api/displays',{monitorsEnabled:false})).response.status,409,'pause blocks display actions');

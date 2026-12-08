@@ -7,7 +7,27 @@ public static partial class Displays
 {
     const uint Active = 2, All = 1, Supplied = 0x20, Apply = 0x80, Persist = 0x200, AllowChanges = 0x400;
     public sealed record Snapshot(PathInfo[] Paths, ModeInfo[] Modes);
-    public sealed record Screen(string Name, string DevicePath, uint Technology, bool Available, bool Active, uint Width, uint Height, double Hz);
+    public sealed record Screen(string Name, string DevicePath, uint Technology, bool Available, bool Active, uint Width, uint Height, double Hz)
+    {
+        // Identidade estável do monitor (fabricante+produto do EDID, ex.: SAM735C). O devicePath muda com porta/reconexão; isto não.
+        public string? Identity => HardwareId(DevicePath);
+    }
+    static readonly System.Text.RegularExpressions.Regex HardwareIdPattern = new(@"DISPLAY#([A-Z0-9]{7})#", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    public static string? HardwareId(string? devicePath) {
+        if (string.IsNullOrEmpty(devicePath)) return null;
+        var match = HardwareIdPattern.Match(devicePath);
+        return match.Success ? match.Groups[1].Value.ToUpperInvariant() : null;
+    }
+    // O que a preferência guarda sobre a tela de jogo. Preferências antigas só têm o caminho: a identidade sai dele.
+    public sealed record SavedTarget(string? Path, string? Identity = null, uint? Technology = null, string? Name = null)
+    {
+        public bool Chosen => !string.IsNullOrEmpty(Path);
+        public bool IsTv => Technology == 5 || Identity?.StartsWith("SAM", StringComparison.OrdinalIgnoreCase) == true;
+        public static SavedTarget From(PcPreferences preferences) =>
+            new(preferences.DisplayPath, preferences.DisplayIdentity ?? HardwareId(preferences.DisplayPath), preferences.DisplayTechnology, preferences.DisplayName);
+    }
+    // Status: ok | healed (mesma tela, caminho novo) | unset | none | off | ambiguous. Screen só vem preenchido em ok/healed.
+    public sealed record TargetResolution(Screen? Screen, string Status, string? Note, bool Healed = false);
     static void Check(int error) { if (error != 0) throw new InvalidOperationException($"O Windows não conseguiu preparar a tela (código {error})."); }
     public static Snapshot Capture(bool all = false)
     {
@@ -46,15 +66,53 @@ public static partial class Displays
         }).ToList();
     }
     public static Func<PcPreferences> Preferences { get; set; } = () => new();
-    public static Screen? SelectTarget(IEnumerable<Screen> screens, string? selected = null) {
-        var available = screens.Where(s => s.Available).ToArray();
-        if (string.IsNullOrEmpty(selected) && available.Length == 1) return available[0];
-        var matches = available.Where(s => string.IsNullOrEmpty(selected)
-            ? s.Technology == 5 : string.Equals(s.DevicePath, selected, StringComparison.OrdinalIgnoreCase)).ToArray();
-        return matches.Length == 1 ? matches[0] : null;
+    static bool Same(string? a, string? b) => !string.IsNullOrEmpty(a) && string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    // Ordem: caminho exato -> mesma identidade (caminho novo) -> única tela conectada -> senão nenhuma, com o motivo.
+    // Nunca troca uma TV salva por um monitor do PC só porque a TV está desligada.
+    public static TargetResolution Resolve(IEnumerable<Screen> screens, SavedTarget saved) {
+        var all = screens.ToArray(); var available = all.Where(s => s.Available).ToArray();
+        if (available.Length == 0) return new(null, "none", "Nenhuma tela conectada. Confira o cabo HDMI e ligue a TV.");
+        if (!saved.Chosen) {
+            if (available.Length == 1) return new(available[0], "ok", null);
+            var hdmi = available.Where(s => s.Technology == 5).ToArray();
+            return hdmi.Length == 1 ? new(hdmi[0], "ok", null) : new(null, "unset", "Escolha a tela de jogo.");
+        }
+        var exact = available.Where(s => Same(s.DevicePath, saved.Path)).ToArray();
+        if (exact.Length == 1) return new(exact[0], "ok", null);
+        string label = saved.IsTv ? "a TV" : string.IsNullOrWhiteSpace(saved.Name) ? "a tela salva" : saved.Name;
+        if (!string.IsNullOrEmpty(saved.Identity)) {
+            var same = available.Where(s => Same(s.Identity, saved.Identity)).ToArray();
+            if (same.Length > 1 && saved.Technology is uint technology) {
+                var narrowed = same.Where(s => s.Technology == technology).ToArray();
+                if (narrowed.Length > 0) same = narrowed;
+            }
+            if (same.Length == 1) return new(same[0], "healed", null, true);
+            if (same.Length > 1) return new(null, "ambiguous", "Há mais de uma tela do mesmo modelo conectada. Escolha a tela de jogo.");
+        }
+        bool known = all.Any(s => Same(s.DevicePath, saved.Path));
+        if (available.Length == 1) {
+            var only = available[0];
+            bool onlyIsTv = only.Technology == 5 || only.Identity?.StartsWith("SAM", StringComparison.OrdinalIgnoreCase) == true;
+            if (saved.IsTv && !onlyIsTv)
+                return new(null, "off", $"Parece que {label} está desligada ou desconectada. Ligue a TV ou escolha outra tela.");
+            return new(only, "healed", null, !known);
+        }
+        return new(null, known ? "off" : "ambiguous", known
+            ? $"{char.ToUpperInvariant(label[0])}{label[1..]} está desligada ou desconectada. Ligue-a ou escolha outra tela."
+            : "A tela de jogo salva não aparece mais. Escolha a tela de jogo.");
     }
-    public static Screen Tv() => SelectTarget(List(), Preferences().DisplayPath)
-        ?? throw new InvalidOperationException("Escolha a tela de jogo na Central do PC e confira o cabo HDMI.");
+    public static Screen? SelectTarget(IEnumerable<Screen> screens, string? selected = null) => Resolve(screens, new SavedTarget(selected)).Screen;
+    // Chamado quando a mesma tela voltou com outro caminho: o host regrava a preferência (ver Program.cs).
+    public static Action<Screen>? TargetRemembered { get; set; }
+    public static TargetResolution ResolveSaved(IEnumerable<Screen>? screens = null) {
+        var result = Resolve(screens ?? List(), SavedTarget.From(Preferences()));
+        if (result is { Healed: true, Screen: { } healed }) { try { TargetRemembered?.Invoke(healed); } catch { } }
+        return result;
+    }
+    public static Screen Tv() {
+        var result = ResolveSaved();
+        return result.Screen ?? throw new InvalidOperationException(result.Note ?? "Escolha a tela de jogo na Central do PC e confira o cabo HDMI.");
+    }
     public static void PrepareTv()
     {
         var tv = Tv();
