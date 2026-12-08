@@ -92,8 +92,9 @@ public static partial class Displays
         bool known = all.Any(s => Same(s.DevicePath, saved.Path));
         if (available.Length == 1) {
             var only = available[0];
-            bool onlyIsTv = only.Technology == 5 || only.Identity?.StartsWith("SAM", StringComparison.OrdinalIgnoreCase) == true;
-            if (saved.IsTv && !onlyIsTv)
+            // TV/HDMI salva com identidade conhecida só aceita a MESMA identidade (já tratada acima): HDMI não prova que é a TV,
+            // então um monitor HDMI do PC nunca a substitui, nem se grava preferência nesse caso.
+            if (saved.IsTv && !string.IsNullOrEmpty(saved.Identity))
                 return new(null, "off", $"Parece que {label} está desligada ou desconectada. Ligue a TV ou escolha outra tela.");
             return new(only, "healed", null, !known);
         }

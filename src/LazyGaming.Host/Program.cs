@@ -584,7 +584,7 @@ app.MapPost("/api/hub/pc-settings", async (HttpContext ctx) => {
     value.Validate();
     await pcHub.Index(() => {
         if (environment.Active) throw new InvalidOperationException("Encerre a sessão antes de alterar a configuração do PC.");
-        if (!test && !string.IsNullOrEmpty(value.DisplayPath) && !Displays.List().Any(s => s.Available && s.DevicePath == value.DisplayPath))
+        if (!test && !string.IsNullOrEmpty(value.DisplayPath) && !string.Equals(value.DisplayPath, pcPreferences.Current.DisplayPath, StringComparison.OrdinalIgnoreCase) && !Displays.List().Any(s => s.Available && s.DevicePath == value.DisplayPath))
             throw new InvalidOperationException("A tela escolhida está desconectada.");
         if (!test && value.AudioDeviceId is { Length: > 0 } and not "keep" && !Audio.List().Any(d => d.Id == value.AudioDeviceId))
             throw new InvalidOperationException("A saída de áudio está desconectada.");

@@ -81,6 +81,12 @@ static class PcSetupTests
         var off = Displays.Resolve([pc, tv with { Available = false }], saved);
         Check(off.Screen == null && off.Status == "off" && off.Note!.Contains("TV"), "TV desligada não vira monitor do PC");
         Check(Displays.Resolve([pc], saved).Screen == null && Displays.Resolve([pc], legacy).Screen == null, "TV salva (inclusive de preferência antiga) não é trocada pelo único monitor do PC");
+        var hdmiMonitor = pc with { Technology = 5 };
+        var hdmiResult = Displays.Resolve([hdmiMonitor], saved);
+        Check(hdmiResult is { Screen: null, Status: "off", Healed: false } && Displays.Resolve([hdmiMonitor], legacy).Screen == null,
+            "HDMI não prova que é a TV: monitor HDMI do PC nunca substitui a TV salva e nada é regravado");
+        Check(Displays.Resolve([hdmiMonitor], new Displays.SavedTarget(@"\?\DISPLAY#GSM59A4#5&x#{y}", "GSM59A4", 5, "LG TV")).Screen == null, "TV salva sem prefixo SAM também exige a mesma identidade");
+        Check(Displays.Resolve([hdmiMonitor with { DevicePath = newTv, Name = "SAMSUNG" }], saved).Screen != null, "mesma identidade (caminho novo) segue valendo");
         Check(Displays.Resolve([pc, pc2], legacy) is { Screen: null, Status: "ambiguous" }, "várias telas sem casar a salva pedem escolha");
         Check(Displays.Resolve([tv, tv with { DevicePath = newTv.Replace("UID9", "UID8") }], saved) is { Screen: null, Status: "ambiguous" }, "dois monitores do mesmo modelo são ambíguos");
         Check(Displays.Resolve([tv, tv with { DevicePath = newTv.Replace("UID9", "UID8"), Technology = 10 }], saved).Screen == tv, "tecnologia salva desempata modelos iguais");

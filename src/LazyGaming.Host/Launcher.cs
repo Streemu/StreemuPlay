@@ -304,19 +304,26 @@ public sealed class DesktopLauncher(int port, string directory, Func<nint>? game
     }
     async Task ReassessAfterDisplayChange(CancellationToken cancel) {
         if (window == 0) return;
-        if (!IsWindow(window)) {
-            // Handle inválido: descarta para que a próxima abertura recapture a janela em vez de agir sobre um HWND morto.
-            RuntimeDiagnostics.Report("launcher", "window-lost-after-display-change");
-            native?.Dispose(); native = null; window = 0; return;
-        }
-        if (!await toggleGate.WaitAsync(0, cancel)) return; // abrir/ocultar em curso já posiciona o painel
+        // Tudo sob o toggleGate: abrir/ocultar em curso já posiciona o painel, e ninguém lê um handle sendo descartado.
+        if (!await toggleGate.WaitAsync(0, cancel)) return;
         try {
+            var lost = window;
+            if (lost == 0) return;
+            if (!IsWindow(lost)) {
+                // Handle inválido: descarta (NativeDesktop.Dispose fecha o Form na thread da UI) para a próxima abertura recapturar.
+                RuntimeDiagnostics.Report("launcher", "window-lost-after-display-change");
+                var dead = native; native = null; window = 0; dead?.Dispose(); return;
+            }
             if (!Visible || opening || closing) return;
             System.Drawing.Rectangle bounds;
+            bool tvChosen = Displays.SavedTarget.From(Displays.Preferences()).Chosen, tvReady = false;
             using (WindowFocus.PhysicalCoordinates()) {
                 bounds = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
-                try { if (Displays.TvReady(false)) bounds = Displays.TvBounds(); } catch (InvalidOperationException) { }
+                try { if (Displays.TvReady(false)) { bounds = Displays.TvBounds(); tvReady = true; } } catch (InvalidOperationException) { }
             }
+            // Com TV salva que ainda não está pronta (troca de modo em curso), nunca levar o painel para o monitor do PC:
+            // aguarda o próximo DisplaySettingsChanged. Só sem TV escolhida o painel segue a tela principal.
+            if (tvChosen && !tvReady) { RuntimeDiagnostics.Report("launcher", "realign-skipped-tv-not-ready"); return; }
             if (WindowFocus.MatchesBounds(window, bounds)) return;
             if (native != null) await native.Align(bounds);
             else { using var dpi = WindowFocus.PhysicalCoordinates(); SetWindowPos(window, 0, bounds.X, bounds.Y, bounds.Width, bounds.Height, 0x4034); }
