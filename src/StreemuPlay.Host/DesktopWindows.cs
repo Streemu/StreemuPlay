@@ -41,12 +41,14 @@ public sealed class DesktopWindows : IDisposable
         }
         return new(saved.Count, confirmed, minimized, closed, missing, unconfirmed);
     }
-    public static DesktopWindows Capture(nint excludedWindow = 0) {
+    // Handles excluídos (jogo, painel do launcher) nunca entram no Capture e, portanto, nunca são reposicionados no Restore.
+    public static bool IsExcluded(nint window, nint[] excluded) => window != 0 && Array.IndexOf(excluded, window) >= 0;
+    public static DesktopWindows Capture(params nint[] excludedWindows) {
         var result = new DesktopWindows();
         using var dpi = WindowFocus.PhysicalCoordinates();
         var screens = Screens();
         EnumWindows((window, _) => {
-            if (window == excludedWindow || !IsWindowVisible(window) || GetWindow(window, 4) != 0) return true;
+            if (IsExcluded(window, excludedWindows) || !IsWindowVisible(window) || GetWindow(window, 4) != 0) return true;
             long style = Style(window, -16), extended = Style(window, -20);
             if ((extended & 0x80) != 0 || (style & 0x00C40000) == 0 && (extended & 0x40000) == 0) return true;
             var placement = new Placement { Length = (uint)Marshal.SizeOf<Placement>() };

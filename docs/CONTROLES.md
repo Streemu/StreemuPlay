@@ -18,9 +18,9 @@ Leitura usa VID Sony 054c / PID DualSense 0ce6, prioriza USB e compartilha o dis
 
 - Direções repetem após 300 ms e depois a cada 140 ms. Confirmar/voltar não repetem enquanto mantidos.
 - Create+Options por 1 s ou dois toques curtos no microfone alternam painel. Toque curto tem no máximo 300 ms; intervalo entre solturas até 400 ms. Hold do microfone não vira duplo toque.
-- Microfone por 1,5 s alterna mouse apenas durante sessão. Touchpad produz deltas relativos; troca de identificador ou salto grande não desloca o ponteiro.
+- Microfone por 1,5 s (ou o atalho escolhido) alterna o mouse em qualquer situação: com ou sem foco no launcher, com outro app ou jogo na frente (pedido de 08/12/2026, substitui "apenas durante sessão"). Touchpad produz deltas relativos; troca de identificador ou salto grande não desloca o ponteiro.
 - Pressão física gera clique esquerdo; dois dedos com pressão geram direito. Toque leve não clica. Cliques mantidos não repetem.
-- Menu depende de foco e soltura. Sessão inativa desabilita mouse antes de avaliar cliques. Reset/reconexão elimina estado anterior.
+- Menu (navegação do painel) depende de foco e soltura; o mouse não. Botões de clique do mouse ligado não navegam o painel. Falha do `SendInput` (código do Windows, ex.: 5 com app elevado) é registrada no diagnóstico `sendinput-failed-<código>` e aparece como `mouseIssue` no status do controle. Reset/reconexão elimina estado anterior e desliga o mouse.
 
 ## Adicionar outro controle
 

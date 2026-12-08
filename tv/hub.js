@@ -493,6 +493,25 @@ async function updatePoll() {
 }
 async function streemuRefresh() { streemuRender(await api('/api/hub/streemu')); }
 async function streemuAct(path) { streemuRender(await api(path, {})); }
+// Tela de jogo: sempre no topo das configurações. Tela salva ausente nunca reabre o primeiro uso; a escolha é feita aqui mesmo.
+function renderDisplay(pc) {
+  const p = pc.preferences, target = pc.displayTarget || { status: 'ok' }, available = pc.screens.filter(s => s.available);
+  const select = $('gameDisplay');
+  select.replaceChildren(option('','Automático · tela única ou único HDMI'),...available.map((s,i) => option(s.devicePath, (i+1) + ' · ' + s.name + ' · ' + s.width + ' × ' + s.height + ' · ' + Math.round(s.hz) + ' Hz')));
+  // O seletor mostra a preferência salva (Automático = vazio), nunca a tela que o Automático resolveu: assim nada é fixado sem escolha.
+  if (p.displayPath && !available.some(s => s.devicePath === p.displayPath)) select.append(option(p.displayPath, (target.name || 'Tela salva') + ' · indisponível'));
+  select.value = p.displayPath || '';
+  const ok = target.status === 'ok' || target.status === 'healed';
+  $('displayPanel').classList.toggle('attention', !ok);
+  $('displayStatus').textContent = ok
+    ? (target.name ? 'Jogando em ' + target.name + '.' : 'Tela de jogo pronta.')
+    : (target.note || 'Escolha a tela de jogo.') + (available.length ? ' Escolha a tela abaixo.' : ' Quando ligar a tela, use Detectar novamente.');
+}
+$('gameDisplay').onchange = () => run(async () => {
+  await api('/api/hub/pc-settings', { ...pcPreferences, displayPath: $('gameDisplay').value || null });
+  await system(); notice('Tela de jogo salva.');
+});
+$('displayDetect').onclick = () => run(async () => { await system(); notice('Telas conferidas novamente.'); });
 async function system() {
   const [state, pc] = await Promise.all([api('/api/status'), api('/api/hub/pc-settings')]);
   const audio = pc.audio; pcPreferences = pc.preferences;
@@ -506,9 +525,8 @@ async function system() {
     (p.tvIntegrationEnabled !== pc.tvSetup.lanEnabled ? 'Salve e reinicie o auxiliar para aplicar. ' : '') +
     (pc.tvSetup.commandLineLan ? 'O atalho atual também ativa o acesso pela rede. ' : '') +
     (pc.tvSetup.paired ? 'Já existe um vínculo com TV; preserve-o para reconectar. ' : 'Nenhuma TV pareada. ') + pc.tvSetup.addresses.join(' · ');
-  $('gameDisplay').replaceChildren(option('','Automático · tela única ou único HDMI'),...pc.screens.filter(s => s.available).map((s,i) => option(s.devicePath, (i+1) + ' · ' + s.name + ' · ' + s.width + ' × ' + s.height + ' · ' + Math.round(s.hz) + ' Hz')));
-  if (p.displayPath && !pc.screens.some(s => s.available && s.devicePath === p.displayPath)) $('gameDisplay').append(option(p.displayPath,'Tela salva indisponível · reconecte ou escolha outra'));
-  $('gameDisplay').value = p.displayPath || ''; $('restoreTv').checked = p.restoreTvState;
+  renderDisplay(pc);
+  $('restoreTv').checked = p.restoreTvState;
   $('sessionAudio').replaceChildren(option('','Automático · áudio da tela de jogo'),option('keep','Manter saída atual do Windows'),...audio.map(d => option(d.id,d.name)));
   if (p.audioDeviceId && p.audioDeviceId !== 'keep' && !audio.some(d => d.id === p.audioDeviceId)) $('sessionAudio').append(option(p.audioDeviceId,'Saída salva indisponível'));
   $('sessionAudio').value = p.audioDeviceId || '';
@@ -570,7 +588,7 @@ $('repair').onclick = () => run(async () => { const id = selected.id; snapshot =
 $('monitors').onchange = () => run(async () => { await api('/api/displays', { monitorsEnabled: $('monitors').checked }); await system(); }, 'Preferência de monitores salva.');
 $('activity').onchange = () => run(async () => { await api('/api/hub/activity', { enabled: $('activity').checked }); await system(); }, 'Funcionamento atualizado.');
 $('pcSettings').onsubmit = event => { event.preventDefault(); run(async () => {
-  await api('/api/hub/pc-settings', { ...pcPreferences, tvIntegrationEnabled: $('tvIntegration').checked, displayPath: $('gameDisplay').value || null, restoreTvState: $('restoreTv').checked, audioDeviceId: $('sessionAudio').value || null, controllerSource: $('controllerSource').value,
+  await api('/api/hub/pc-settings', { ...pcPreferences, tvIntegrationEnabled: $('tvIntegration').checked, displayPath: pcPreferences.displayPath || null, restoreTvState: $('restoreTv').checked, audioDeviceId: $('sessionAudio').value || null, controllerSource: $('controllerSource').value,
     confirmBackOverride:swapEdited ? $('swapButtons').checked : controllerSourceChanged ? null : pcPreferences.confirmBackOverride,dualSenseBluetoothFeatures:$('bluetoothFeatures').checked,
     controller: { launcher: editedBindings.has('launcherShortcut') ? shortcutValue('launcherShortcut') : pcPreferences.controller?.launcher ?? null, mouse: editedBindings.has('mouseShortcut') ? shortcutValue('mouseShortcut') : pcPreferences.controller?.mouse ?? null, sensitivity: Number($('mouseSpeed').value), deadzone: Number($('mouseDeadzone').value)/100, curve: Number($('mouseCurve').value), leftClick: Number($('leftClick').value), rightClick: Number($('rightClick').value), swapConfirmBack: $('swapButtons').checked, legacyMicrophone: $('legacyMic').checked } });
   await system(); notice('Configuração do PC salva.');

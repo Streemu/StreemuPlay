@@ -68,7 +68,8 @@ public sealed class PcSettingsTrial : IDisposable
 
     // Caminho do pc-settings (Central web, app antigo da TV) durante um teste: confere a revisão e recusa mudar os campos do teste;
     // os outros campos passam, para não quebrar quem não conhece o teste. Sob o mesmo trinco do teste: ele não começa no meio.
-    public PcPreferences UpdateFromHub(string body)
+    // `finish` completa o resultado (ex.: identidade da tela) na mesma gravação, a partir do valor já mesclado e do anterior.
+    public PcPreferences UpdateFromHub(string body, Func<PcPreferences, PcPreferences, PcPreferences>? finish = null)
     {
         lock (gate) {
             if (pending != null && clock() >= pending.ExpiresAt) RevertCore("expired");
@@ -76,7 +77,8 @@ public sealed class PcSettingsTrial : IDisposable
                 PcPreferenceMerge.RequireFresh(c, body);
                 if (pending != null && PcPreferenceMerge.ChangesFields(c, body, Allowed))
                     throw new TrialInProgressException("Há um teste de controle em andamento. Confirme ou espere voltar antes de mudar o tipo de controle ou confirmar/voltar.");
-                return PcPreferenceMerge.Apply(c, body);
+                var next = PcPreferenceMerge.Apply(c, body);
+                return finish?.Invoke(next, c) ?? next;
             });
         }
     }

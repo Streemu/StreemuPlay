@@ -1,20 +1,25 @@
 namespace StreemuPlay;
 
 // Consulta sob demanda: jamais muda displays para descobrir disponibilidade.
-public sealed record CableAvailability(bool? Available, bool Active, string? Note);
+// Available: true pronto; false só sem nenhuma tela conectada; null recuperável (escolher/ligar a tela). Reason: ok|healed|unset|none|off|ambiguous|error.
+public sealed record CableAvailability(bool? Available, bool Active, string? Note, string? Reason = null);
 public static class Presentation
 {
-    public static CableAvailability Cable(IEnumerable<Displays.Screen> screens, string? selected = null)
+    public static CableAvailability Cable(IEnumerable<Displays.Screen> screens, string? selected = null) => Cable(screens, new Displays.SavedTarget(selected));
+    public static CableAvailability Cable(IEnumerable<Displays.Screen> screens, Displays.SavedTarget saved)
     {
-        var available = screens.Where(s => s.Available).ToArray();
-        var target = Displays.SelectTarget(available, selected);
-        if (target != null) return new(true, target.Active, null);
-        return new(available.Length == 0 || !string.IsNullOrEmpty(selected) ? false : null, false, "Escolha a tela de jogo na Central do PC e confira a conexão.");
+        var result = Displays.Resolve(screens, saved);
+        if (result.Screen != null) return new(true, result.Screen.Active, null, result.Status);
+        return new(result.Status == "none" ? false : null, false, result.Note ?? "Escolha a tela de jogo na Central do PC e confira a conexão.", result.Status);
     }
     public static CableAvailability InspectCable()
     {
-        try { return Cable(Displays.List(), Displays.Preferences().DisplayPath); }
-        catch { return new(null, false, "Não foi possível conferir o HDMI. Confira o cabo antes de continuar."); }
+        try {
+            var screens = Displays.List();
+            Displays.ResolveSaved(screens); // regrava o caminho quando a mesma tela voltou com outro
+            return Cable(screens, Displays.SavedTarget.From(Displays.Preferences()));
+        }
+        catch { return new(null, false, "Não foi possível conferir o HDMI. Confira o cabo e tente novamente.", "error"); }
     }
     public static void Validate(string mode, bool streamReady = false)
     {

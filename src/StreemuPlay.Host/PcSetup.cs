@@ -51,12 +51,22 @@ public static class PcSetup
         return new { show = names.Length > 0 && (paired || !preferences.SamsungHintDismissed), screens = names, linked = paired,
             integrationEnabled = preferences.TvIntegrationEnabled, lanEnabled, dismissed = preferences.SamsungHintDismissed, addresses = addresses ?? [] };
     }
+    // Grava junto do caminho a identidade estável da tela (nome, modelo, tecnologia) para reencontrá-la quando o caminho mudar.
+    public static PcPreferences WithDisplay(PcPreferences next, PcPreferences previous, IEnumerable<Displays.Screen> screens) {
+        if (string.IsNullOrEmpty(next.DisplayPath)) return next with { DisplayName = null, DisplayIdentity = null, DisplayTechnology = null };
+        var screen = screens.FirstOrDefault(s => s.Available && string.Equals(s.DevicePath, next.DisplayPath, StringComparison.OrdinalIgnoreCase));
+        if (screen != null) return next with { DisplayName = screen.Name, DisplayIdentity = screen.Identity, DisplayTechnology = screen.Technology };
+        // Tela fora da lista (ex.: modo de teste): mantém o que já se sabia sobre o mesmo caminho; senão só o que o caminho revela.
+        return string.Equals(previous.DisplayPath, next.DisplayPath, StringComparison.OrdinalIgnoreCase)
+            ? next with { DisplayName = previous.DisplayName, DisplayIdentity = previous.DisplayIdentity, DisplayTechnology = previous.DisplayTechnology }
+            : next with { DisplayName = null, DisplayIdentity = Displays.HardwareId(next.DisplayPath), DisplayTechnology = null };
+    }
     public static PcPreferences Complete(PcPreferences current, InitialPcSetup setup, IEnumerable<Displays.Screen> screens, IEnumerable<AudioDevice> audio) {
         if (string.IsNullOrWhiteSpace(setup.DisplayPath) || !screens.Any(s=>s.Available && s.DevicePath==setup.DisplayPath))
             throw new InvalidOperationException("Escolha a tela em que você vai jogar.");
         if (!string.IsNullOrEmpty(setup.AudioDeviceId) && setup.AudioDeviceId != "keep" && !audio.Any(d=>d.Id==setup.AudioDeviceId))
             throw new InvalidOperationException("Escolha uma saída de áudio disponível.");
-        var next = current with { DisplayPath=setup.DisplayPath, ControllerSource=setup.ControllerSource, AudioDeviceId=setup.AudioDeviceId, SetupCompleted=true,
+        var next = WithDisplay(current with { DisplayPath=setup.DisplayPath }, current, screens) with { ControllerSource=setup.ControllerSource, AudioDeviceId=setup.AudioDeviceId, SetupCompleted=true,
             ConfirmBackOverride=setup.ControllerSource==current.ControllerSource?current.ConfirmBackOverride:null,
             // O primeiro uso só escolhe o atalho do launcher (o do mouse é mostrado, não editado): repetir o do mouse não pode impedir de concluir.
             Controller = SeparateMouse(setup.Controller ?? current.Controls with { Launcher = setup.Launcher ?? current.Controls.Launcher }) };

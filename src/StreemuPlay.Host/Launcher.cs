@@ -45,6 +45,7 @@ public sealed class DesktopLauncher(int port, string directory, Func<nint>? game
     public bool Visible => window != 0 && IsWindow(window) && IsWindowVisible(window);
     public bool Focused => Visible && GetForegroundWindow() == window && WindowFocus.HasInputFocus(window);
     public object Placement => WindowFocus.Inspect(window);
+    public nint Handle => window;
     public bool OwnsInput(string client) => client.Length >= 16 && Security.Equal(inputClient, client);
     public void SetInputClient(string client) { if (client.Length is >= 16 and <= 100) inputClient = client; }
     public bool Authenticate(string supplied) => Security.Equal(cookie, supplied);
@@ -354,6 +355,61 @@ public sealed class DesktopLauncher(int port, string directory, Func<nint>? game
         try { if (Displays.DesktopLayout().Any(s => s.Bounds == screen)) return screen; } catch (InvalidOperationException) { return null; }
         pinned = null; return null;
     }
+    // Depois de restaurar/reconfirmar telas: UMA tentativa de devolver o foco de entrada ao painel (sem disputa contínua).
+    public void RefocusOnce() {
+        if (window == 0 || !IsWindow(window) || !Visible || opening || closing || Focused) return;
+        bool ok = false;
+        try {
+            WindowFocus.ActivateInputWindow(window, true);
+            if (native != null) native.FocusInput().Wait(TimeSpan.FromSeconds(2));
+            ok = Focused;
+        } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException) { }
+        RuntimeDiagnostics.Report("launcher", ok ? "refocus-after-display-change" : "refocus-after-display-change-failed");
+    }
+    // Mudança de telas (cabo HDMI, TV ligando/desligando, troca de modo): reavalia handle e posição do painel uma vez, sem disputar foco.
+    CancellationTokenSource? displayChange; bool watchingDisplays;
+    public void WatchDisplayChanges() {
+        if (watchingDisplays) return; watchingDisplays = true;
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+    }
+    void OnDisplaySettingsChanged(object? sender, EventArgs e) {
+        var previous = displayChange; var current = displayChange = new CancellationTokenSource(); previous?.Cancel();
+        _ = Task.Run(async () => {
+            try { await Task.Delay(1500, current.Token); await ReassessAfterDisplayChange(current.Token); }
+            catch (OperationCanceledException) { }
+            catch (Exception error) { RuntimeDiagnostics.Report("launcher", "display-change-failed", error); }
+        });
+    }
+    async Task ReassessAfterDisplayChange(CancellationToken cancel) {
+        if (window == 0) return;
+        // Tudo sob o toggleGate: abrir/ocultar em curso já posiciona o painel, e ninguém lê um handle sendo descartado.
+        if (!await toggleGate.WaitAsync(0, cancel)) return;
+        try {
+            var lost = window;
+            if (lost == 0) return;
+            if (!IsWindow(lost)) {
+                // Handle inválido: descarta (NativeDesktop.Dispose fecha o Form na thread da UI) para a próxima abertura recapturar.
+                RuntimeDiagnostics.Report("launcher", "window-lost-after-display-change");
+                var dead = native; native = null; window = 0; dead?.Dispose(); return;
+            }
+            if (!Visible || opening || closing) return;
+            System.Drawing.Rectangle bounds;
+            bool tvChosen = Displays.SavedTarget.From(Displays.Preferences()).Chosen, tvReady = false;
+            using (WindowFocus.PhysicalCoordinates()) {
+                bounds = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+                // Tela escolhida para o jogo em execução (PinToScreen) tem prioridade, como na abertura e no AlignToTv.
+                if (PinnedBounds() is { } pinnedScreen) { bounds = pinnedScreen; tvReady = true; }
+                else try { if (Displays.TvReady(false)) { bounds = Displays.TvBounds(); tvReady = true; } } catch (InvalidOperationException) { }
+            }
+            // Com TV salva que ainda não está pronta (troca de modo em curso), nunca levar o painel para o monitor do PC:
+            // aguarda o próximo DisplaySettingsChanged. Só sem TV escolhida o painel segue a tela principal.
+            if (tvChosen && !tvReady) { RuntimeDiagnostics.Report("launcher", "realign-skipped-tv-not-ready"); return; }
+            if (WindowFocus.MatchesBounds(window, bounds)) return;
+            if (native != null) await native.Align(bounds);
+            else { using var dpi = WindowFocus.PhysicalCoordinates(); SetWindowPos(window, 0, bounds.X, bounds.Y, bounds.Width, bounds.Height, 0x4034); }
+            RuntimeDiagnostics.Report("launcher", WindowFocus.MatchesBounds(window, bounds) ? "realigned-after-display-change" : "realign-after-display-change-failed");
+        } finally { toggleGate.Release(); }
+    }
     public void AlignToTv() {
         using var dpi = WindowFocus.PhysicalCoordinates();
         if (!Visible) return;
@@ -383,7 +439,7 @@ public sealed class DesktopLauncher(int port, string directory, Func<nint>? game
     [DllImport("user32.dll", EntryPoint="GetWindowLongPtrW")] static extern nint GetWindowLongPtr(nint window, int index);
     [DllImport("user32.dll", EntryPoint="SetWindowLongPtrW")] static extern nint SetWindowLongPtr(nint window, int index, nint value);
     [DllImport("user32.dll")] static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
-    public void Close() { openingWatch?.Cancel(); native?.Dispose(); foreach (var owned in OwnedWindows()) PostMessage(owned, 0x10, 0, 0); }
+    public void Close() { openingWatch?.Cancel(); displayChange?.Cancel(); if (watchingDisplays) { watchingDisplays = false; Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged; } native?.Dispose(); foreach (var owned in OwnedWindows()) PostMessage(owned, 0x10, 0, 0); }
     [DllImport("user32.dll")] static extern bool PostMessage(nint window, uint message, nint w, nint l);
     // returnToPrevious: sem jogo ainda, devolve o foco ao app que estava na frente. Ao iniciar um jogo pela TV isso é falso: dar o
     // primeiro plano a outro app antes de o jogo aparecer não ajuda: o foco do jogo é entregue por GameWindowTarget quando a janela existir.

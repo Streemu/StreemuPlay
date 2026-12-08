@@ -24,6 +24,8 @@ static class PreferenceSafetyTests
             if (type == typeof(ControllerOptions)) return new ControllerOptions(Sensitivity: 1700);
             // Contador de revisão (fase 4): quem controla é o armazenamento, que o sobe a cada mudança de campo editável.
             if (type == typeof(int) && p.Name == "Revision") return 7;
+            // Identidade da tela de jogo (tecnologia do monitor, 5 = HDMI): gravada junto do caminho, nunca editada sozinha.
+            if (type == typeof(uint) && p.Name == "DisplayTechnology") return 5u;
             throw new Exception("Campo novo sem cobertura em FullProfile: " + p.Name + " (" + p.ParameterType.Name + "). Ensine o teste a preenchê-lo.");
         }).ToArray();
         var profile = (PcPreferences)Constructor.Invoke(args);
@@ -75,7 +77,8 @@ static class PreferenceSafetyTests
             var screens = new[] { new Displays.Screen("Tela", "tela-1", 5, true, true, 1920, 1080, 60) };
             var setup = new InitialPcSetup("tela-1", "dualsense", "keep", false, null, new ControllerOptions(Sensitivity: 1200));
             store.Update(c => PcSetup.Complete(c, setup, screens, []));
-            SameFields(profile, new PcPreferenceStore(root).Current, "configuração inicial", "DisplayPath", "ControllerSource", "AudioDeviceId", "SetupCompleted", "ConfirmBackOverride", "Controller");
+            SameFields(profile, new PcPreferenceStore(root).Current, "configuração inicial", "DisplayPath", "DisplayName", "DisplayIdentity", "DisplayTechnology", "ControllerSource", "AudioDeviceId", "SetupCompleted", "ConfirmBackOverride", "Controller");
+            Check(store.Current is { DisplayPath: "tela-1", DisplayName: "Tela", DisplayTechnology: 5 }, "configuração inicial grava a identidade da tela escolhida");
             Check(store.Current.DisplayPath == "tela-1" && store.Current.SetupCompleted && !store.Current.AutoUpdate, "configuração inicial grava só o seu e mantém AutoUpdate desligado");
             store.Save(profile);
 
