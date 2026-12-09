@@ -1,0 +1,9 @@
+/* Só no pacote webOS. O Chromium do webOS desenha a barra de rolagem clássica (cinza, com setas)
+   nos painéis; no Tizen ela é discreta. Mantém a rolagem e deixa só um indicador fino. */
+::-webkit-scrollbar{width:6px;height:6px;background:transparent}
+::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
+::-webkit-scrollbar-thumb{background:#ffffff33;border-radius:3px}
+::-webkit-scrollbar-button{display:none;width:0;height:0}
+/* A fonte do webOS desenha "↩" com ~40% da altura da letra; a dica de Voltar ficava ilegível.
+   O selo tem altura fixa (24px), então só o símbolo cresce. */
+.navigation-hints b[data-pad="back"]:not(.pad-glyph){font-size:19px;font-weight:400}

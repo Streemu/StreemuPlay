@@ -68,6 +68,8 @@ python scripts/Verificar-Pacote.py
 
 Para preservar um WGT anterior, use `-OutputDirectory outputs/tizen-0.15.0` no empacotador e `--package outputs/tizen-0.15.0/StreemuPlay.wgt` no verificador.
 
+**TV LG (webOS 6+):** a mesma interface vira um `.ipk` com `node scripts/Empacotar-WebOS.mjs`, sem alterar `tv/`; um adaptador traduz as APIs Tizen para as do webOS. Instalação pelo modo desenvolvedor, equivalências e limites (sem Stream/Moonlight) em [webos/README.md](webos/README.md).
+
 No primeiro uso, abra `http://127.0.0.1:47831` no PC, gere o código e conecte a TV. Novo pareamento substitui a chave anterior; use **Recuperar conexão** na própria TV para vínculos existentes. O painel PC utiliza autenticação local independente.
 
 ## Controles
