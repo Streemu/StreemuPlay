@@ -75,7 +75,7 @@ No primeiro uso, abra `http://127.0.0.1:47831` no PC, gere o código e conecte a
 - Samsung: setas, OK e Voltar; Home continua disponível.
 - DualSense: D-pad/analógico esquerdo navega; X confirma; círculo volta uma camada.
 - Create + Options por 1 s abre/oculta o painel PC. Duplo toque no microfone também funciona quando o relatório USB/Bluetooth fornece esse botão.
-- Durante uma sessão, microfone por 1,5 s alterna mouse. Deslizar o touchpad move; pressionar faz clique esquerdo; pressionar com dois dedos faz clique direito. Toque leve não clica.
+- Microfone por 1,5 s alterna o mouse a qualquer momento, com ou sem foco no launcher e com outro app na frente. Deslizar o touchpad move; pressionar faz clique esquerdo; pressionar com dois dedos faz clique direito. Toque leve não clica.
 - Bluetooth básico pode omitir microfone/coordenadas. Não há controle virtual ou modo exclusivo. O painel exige foco e soltura dos botões; jogos que recebem input em segundo plano ainda podem reagir.
 
 Monitores começam em **Ligados** quando não há escolha anterior. O auxiliar guarda a última escolha, inclusive **Desligados**, para as próximas sessões e inicializações do Windows, com gravação atômica e cópia de reserva. Guardar essa escolha sem jogo não altera as telas naquele momento.

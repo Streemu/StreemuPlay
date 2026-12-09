@@ -75,7 +75,79 @@ static class PcSetupTests
             Check(Presentation.Cable(screens,"screen-6").Available == true,"Cabo aceita monitor escolhido sem HDMI");
             Check(Displays.SelectTarget([monitor,monitor with{DevicePath="hdmi",Technology=5}])!.DevicePath == "hdmi","único HDMI automático");
             Check(Displays.SelectTarget([monitor with{Available=false}]) == null,"desconectada nunca é destino");
+            DisplayIdentityChecks(root);
         } finally { Directory.Delete(root,true); }
         Console.WriteLine("PASS: 1–N telas, destino físico de qualquer tipo, ambiguidade, defaults/migração e reserva de configuração PC.");
+    }
+    static void DisplayIdentityChecks(string root) {
+        const string oldTv = @"\\?\DISPLAY#SAM735C#5&old&0&UID1#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+        const string newTv = @"\\?\DISPLAY#SAM735C#5&new&0&UID9#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+        var tv = new Displays.Screen("SAMSUNG", newTv, 5, true, false, 3840, 2160, 60);
+        var pc = new Displays.Screen("DELL", @"\\?\DISPLAY#DEL4321#5&a#{e6f07b5f}", 10, true, true, 1920, 1080, 144);
+        var pc2 = pc with { DevicePath = @"\\?\DISPLAY#AOC2402#5&b#{e6f07b5f}", Name = "AOC" };
+        Check(Displays.HardwareId(oldTv) == "SAM735C" && new Displays.Screen("x", newTv, 5, true, true, 1, 1, 1).Identity == "SAM735C" && Displays.HardwareId("hdmi") == null, "identidade estável sai do caminho do Windows");
+        // DisplayPath obsoleto com uma só tela: segue sozinho para a única tela e pede para regravar o caminho.
+        var single = Displays.Resolve([tv], Displays.SavedTarget.From(new PcPreferences(DisplayPath: oldTv)));
+        Check(single.Screen == tv && single.Healed && Presentation.Cable([tv], Displays.SavedTarget.From(new PcPreferences(DisplayPath: oldTv))).Available == true, "caminho obsoleto com 1 tela usa a tela");
+        Check(Displays.Resolve([pc], Displays.SavedTarget.From(new PcPreferences(DisplayPath: @"\\?\DISPLAY#DEL4321#5&gone#{x}"))).Screen == pc, "monitor único também assume o papel quando o caminho mudou");
+        // Mesma identidade, caminho novo, várias telas.
+        var healed = Displays.Resolve([pc, tv], Displays.SavedTarget.From(new PcPreferences(DisplayPath: oldTv)));
+        Check(healed.Screen == tv && healed.Healed && healed.Status == "healed", "mesma identidade com caminho novo reencontra a TV entre várias telas");
+        Check(Displays.Resolve([pc, tv], Displays.SavedTarget.From(new PcPreferences(DisplayPath: newTv))) is { Screen: { } exact, Healed: false } && exact == tv, "caminho exato vence");
+        // TV desligada com monitor do PC conectado: nunca troca de tela por conta própria.
+        var saved = new Displays.SavedTarget(oldTv, "SAM735C", 5, "SAMSUNG"); var legacy = Displays.SavedTarget.From(new PcPreferences(DisplayPath: oldTv));
+        var off = Displays.Resolve([pc, tv with { Available = false }], saved);
+        Check(off.Screen == null && off.Status == "off" && off.Note!.Contains("TV"), "TV desligada não vira monitor do PC");
+        Check(Displays.Resolve([pc], saved).Screen == null && Displays.Resolve([pc], legacy).Screen == null, "TV salva (inclusive de preferência antiga) não é trocada pelo único monitor do PC");
+        var hdmiMonitor = pc with { Technology = 5 };
+        var hdmiResult = Displays.Resolve([hdmiMonitor], saved);
+        Check(hdmiResult is { Screen: null, Status: "off", Healed: false } && Displays.Resolve([hdmiMonitor], legacy).Screen == null,
+            "HDMI não prova que é a TV: monitor HDMI do PC nunca substitui a TV salva e nada é regravado");
+        Check(Displays.Resolve([hdmiMonitor], new Displays.SavedTarget(@"\?\DISPLAY#GSM59A4#5&x#{y}", "GSM59A4", 5, "LG TV")).Screen == null, "TV salva sem prefixo SAM também exige a mesma identidade");
+        Check(Displays.Resolve([hdmiMonitor with { DevicePath = newTv, Name = "SAMSUNG" }], saved).Screen != null, "mesma identidade (caminho novo) segue valendo");
+        Check(Displays.Resolve([pc, pc2], legacy) is { Screen: null, Status: "ambiguous" }, "várias telas sem casar a salva pedem escolha");
+        Check(Displays.Resolve([tv, tv with { DevicePath = newTv.Replace("UID9", "UID8") }], saved) is { Screen: null, Status: "ambiguous" }, "dois monitores do mesmo modelo são ambíguos");
+        Check(Displays.Resolve([tv, tv with { DevicePath = newTv.Replace("UID9", "UID8"), Technology = 10 }], saved).Screen == tv, "tecnologia salva desempata modelos iguais");
+        // Preferência antiga (só o caminho, sem identidade/tecnologia gravadas): uma única tela de OUTRA identidade nunca cura nem regrava.
+        const string lgPath = @"\?\DISPLAY#GSM59A4#5&x#{y}";
+        var lgOnly = Displays.SavedTarget.From(new PcPreferences(DisplayPath: lgPath));
+        Check(lgOnly.Technology == null && lgOnly.Identity == "GSM59A4", "preferência antiga só tem o caminho");
+        var hdmiOther = Displays.Resolve([hdmiMonitor], lgOnly);
+        Check(hdmiOther is { Screen: null, Status: "off", Healed: false }, "TV não Samsung salva (antiga) não é trocada pela única tela de outra identidade");
+        var monitorSaved = Displays.Resolve([tv], Displays.SavedTarget.From(new PcPreferences(DisplayPath: pc.DevicePath)));
+        Check(monitorSaved is { Screen: null, Status: "off", Healed: false } && Presentation.Cable([tv], Displays.SavedTarget.From(new PcPreferences(DisplayPath: pc.DevicePath))).Available == null,
+            "monitor salvo, só a TV conectada: off recuperável (null + nota), sem regravar");
+        Check(Displays.Resolve([tv], new Displays.SavedTarget(null)) is { Screen: { } auto, Healed: false } && auto == tv, "sem preferência salva a tela única continua automática");
+        Check(Displays.Resolve([pc], new Displays.SavedTarget(@"\?\DISPLAY#DEL4321#5&gone#{x}", "DEL4321", 10, "DELL")).Healed, "mesma identidade cura");
+        // Cabo: false só sem nenhuma tela; casos recuperáveis são null com nota.
+        Check(Presentation.Cable([], saved).Available == false && Presentation.Cable([tv with { Available = false }], saved).Available == false, "sem tela nenhuma Cabo é indisponível");
+        var offCable = Presentation.Cable([pc, tv with { Available = false }], saved);
+        Check(offCable.Available == null && !string.IsNullOrEmpty(offCable.Note) && offCable.Reason == "off", "TV desligada com outro monitor é recuperável (null + nota), não false");
+        Check(Presentation.Cable([pc, pc2], new Displays.SavedTarget(null)).Available == null, "destino não escolhido e ambíguo é recuperável");
+        // Preferências: identidade persiste, arquivo antigo migra e arquivo ilegível nunca reabre o primeiro uso.
+        var next = PcSetup.WithDisplay(new PcPreferences(DisplayPath: newTv), new PcPreferences(), [pc, tv]);
+        Check(next is { DisplayName: "SAMSUNG", DisplayIdentity: "SAM735C", DisplayTechnology: 5 } && Displays.SavedTarget.From(next).IsTv, "escolha grava nome, identidade e tecnologia");
+        Check(PcSetup.WithDisplay(next with { DisplayPath = null }, next, [pc, tv]) is { DisplayIdentity: null, DisplayName: null }, "automático limpa a identidade");
+        // O endpoint pc-settings nunca aceita nome/identidade/tecnologia vindos do corpo: só o host os grava, junto do caminho.
+        var merged = PcPreferenceMerge.Apply(next, "{\"displayPath\":\"" + oldTv.Replace("\\", "\\\\") + "\",\"displayName\":\"falso\",\"displayIdentity\":\"FAKE000\",\"displayTechnology\":99}");
+        Check(merged.DisplayName == "SAMSUNG" && merged.DisplayIdentity == "SAM735C" && merged.DisplayTechnology == 5, "identidade da tela não vem do corpo do pc-settings");
+        var dir = Path.Combine(root, "migracao"); Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "pc-settings.json"), "{\"DisplayPath\":\"" + oldTv.Replace("\\", "\\\\") + "\",\"SetupCompleted\":true}");
+        var migrated = new PcPreferenceStore(dir).Current;
+        Check(migrated.SetupCompleted && migrated.DisplayPath == oldTv && migrated.DisplayIdentity == null && Displays.SavedTarget.From(migrated).Identity == "SAM735C", "pc-settings antigo migra e a identidade sai do caminho salvo");
+        var broken = Path.Combine(root, "quebrado"); Directory.CreateDirectory(broken);
+        File.WriteAllText(Path.Combine(broken, "pc-settings.json"), "{\"DisplayPath\":\"keep-me\",\"ControllerSource\":\"inexistente\",\"RestoreTvState\":false}");
+        var salvaged = new PcPreferenceStore(broken).Current;
+        Check(salvaged.SetupCompleted && salvaged.DisplayPath == "keep-me" && !salvaged.RestoreTvState, "valor inválido não apaga tela salva nem reabre o primeiro uso");
+        var garbage = Path.Combine(root, "lixo"); Directory.CreateDirectory(garbage);
+        File.WriteAllText(Path.Combine(garbage, "pc-settings.json"), "\0\0{");
+        Check(new PcPreferenceStore(garbage).Current.SetupCompleted, "arquivo ilegível sem reserva mantém o uso inicial concluído");
+        var backup = Path.Combine(root, "reserva"); Directory.CreateDirectory(backup);
+        var good = new PcPreferences(DisplayPath: oldTv, SetupCompleted: true, DisplayIdentity: "SAM735C");
+        new PcPreferenceStore(backup).Save(good); new PcPreferenceStore(backup).Save(good with { RestoreTvState = true });
+        File.WriteAllText(Path.Combine(backup, "pc-settings.json"), "{");
+        Check(new PcPreferenceStore(backup).Current.DisplayPath == oldTv && new PcPreferenceStore(backup).Current.SetupCompleted, ".bak preserva tela e uso inicial");
+        // Painel do launcher fora da captura/restauração de janelas.
+        Check(DesktopWindows.IsExcluded(42, [7, 42]) && !DesktopWindows.IsExcluded(41, [7, 42]) && !DesktopWindows.IsExcluded(0, [0]), "janela excluída (painel) não entra no Capture/Restore");
     }
 }

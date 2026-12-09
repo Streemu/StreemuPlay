@@ -13,12 +13,16 @@ public sealed record PcPreferences(string? DisplayPath = null, bool RestoreTvSta
     bool AutoUpdate = true,
     // Contador das mudanças nos campos editáveis (pc-settings). Quem grava nunca o escolhe: o registro conta sozinho em SaveCore.
     // Serve para a tela recusar (409) uma mudança feita em cima de uma leitura velha, sem tropeçar nas gravações de outros campos.
-    int Revision = 0)
+    int Revision = 0,
+    // Identidade estável da tela de jogo (nome, fabricante+produto do EDID, tecnologia): o DevicePath muda com porta/reconexão, isto não.
+    // Quem grava DisplayPath também grava estes três (PcSetup.WithDisplay); nunca são editados sozinhos.
+    string? DisplayName = null, string? DisplayIdentity = null, uint? DisplayTechnology = null)
 {
     public ControllerOptions Controls => Controller ?? new();
     public void Validate() {
         if (ControllerSource is not ("auto" or "dualsense" or "xinput" or "switch-pro") ||
             DisplayPath is { Length: > 512 } || AudioDeviceId is { Length: > 512 } || TizenToolsPath is { Length: > 512 } ||
+            DisplayName is { Length: > 128 } || DisplayIdentity is { Length: > 64 } ||
             TvAddress != null && !System.Net.IPAddress.TryParse(TvAddress, out _))
             throw new InvalidOperationException("Configuração do PC inválida.");
         Controls.Validate();
@@ -30,6 +34,8 @@ public sealed record PcPreferences(string? DisplayPath = null, bool RestoreTvSta
         if (DisplayPath is { Length: > 512 }) bad.Add(nameof(DisplayPath));
         if (AudioDeviceId is { Length: > 512 }) bad.Add(nameof(AudioDeviceId));
         if (TizenToolsPath is { Length: > 512 }) bad.Add(nameof(TizenToolsPath));
+        if (DisplayName is { Length: > 128 }) bad.Add(nameof(DisplayName));
+        if (DisplayIdentity is { Length: > 64 }) bad.Add(nameof(DisplayIdentity));
         if (TvAddress != null && !System.Net.IPAddress.TryParse(TvAddress, out _)) bad.Add(nameof(TvAddress));
         try { Controls.Validate(); } catch (InvalidOperationException) { bad.Add(nameof(Controller)); }
         return bad;

@@ -143,7 +143,7 @@ public static partial class Displays
     }
     public static Snapshot RestorePlan(Snapshot original, bool restoreTvState) {
         if (restoreTvState) return original;
-        var device = SelectTarget(List(), Preferences().DisplayPath);
+        var device = ResolveSaved().Screen;
         if (device == null) return original; // A disconnected TV never prevents desktop recovery.
         var available = Capture(true);
         var tv = available.Paths.First(p => Name(p).DevicePath == device.DevicePath && p.Target.Available);
@@ -157,10 +157,12 @@ public static partial class Displays
         try { Save(snapshot, Path.Combine(AppPaths.DataFolder, name)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { RuntimeDiagnostics.Report("displays", "evidence-write-failed", e, new { name }); }
     }
+    // Janelas que a troca de telas não pode capturar/reposicionar (o painel do launcher se alinha sozinho à tela).
+    public static Func<nint[]> ExcludedFromCapture { get; set; } = () => [];
     static void ApplyLayout(Snapshot before, Snapshot planned, Action? alignWindows)
     {
         if (SameLayout(before, planned)) { alignWindows?.Invoke(); return; }
-        using var windows = DesktopWindows.Capture();
+        using var windows = DesktopWindows.Capture(ExcludedFromCapture());
         // Fixar perfil da sessão no banco do Windows para não recair no perfil PC ao reconectar DP.
         // Sem ALLOW_CHANGES ou NO_OPTIMIZATION: não autorizar reajuste do sinal da TV.
         Check(SetDisplayConfig((uint)planned.Paths.Length, planned.Paths, (uint)planned.Modes.Length, planned.Modes, Supplied | 0x40));
