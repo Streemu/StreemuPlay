@@ -106,6 +106,8 @@ O cadastro aceita um executável direto, dentro do diretório de trabalho, sem a
 
 Para uma instalação Eglantine existente, a ficha também pode informar `ContentPath` com o caminho absoluto do ExeFS `main`, acompanhado de `main.npdm`, ou de um contêiner `.nup`. Para NUP, o cadastro confere cabeçalho, limites/tamanho e hash da tabela de arquivos, sem extrair o jogo. Esse modo inicia o conteúdo em tela cheia (`-f -g`) sem Shell e identifica o processo pelo caminho exato do conteúdo. Argumentos arbitrários continuam recusados; o cadastro não inclui arquivos do jogo ou do emulador.
 
+Para o VODKA, cadastre o `vodka.exe` (ou o `vodka-launcher.exe`, que fica na mesma pasta). O jogo abre por `vodka-launcher.exe --play`, com o perfil que estiver ativo no launcher, e a janela, o foco e o encerramento seguem o `vodka.exe`. Esse argumento é fixo; a ficha não pode informar outro. Resolução e gráficos continuam sendo ajustados no próprio VODKA.
+
 Ao trocar a pasta de uma instalação local já cadastrada, `--replace-local-game ID_EXISTENTE ficha.json` mantém a identidade, capa, nome personalizado e seleção. A substituição exige um único cadastro anterior do mesmo título e recusa conflito com outra instalação. O identificador fica apenas no cadastro interno; não é mostrado na biblioteca. Reimportar a nova instalação também conserva essa identidade. A operação não remove executáveis ou saves das versões antigas.
 
 ```json

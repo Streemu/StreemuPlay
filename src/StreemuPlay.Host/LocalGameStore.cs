@@ -31,6 +31,11 @@ public sealed class LocalGameStore(string directory)
     static bool SameInstallation(LocalGameRegistration? entry, LocalGameRegistration item) => entry != null
         && (string.Equals(Full(entry.WorkingDirectory, true), item.WorkingDirectory, StringComparison.OrdinalIgnoreCase)
             || string.Equals(Full(entry.Executable), item.Executable, StringComparison.OrdinalIgnoreCase));
+    // VODKA: quem abre é o launcher ("--play", com o perfil ativo dele); quem tem a janela do jogo é o vodka.exe, ao lado. O par e o argumento são
+    // fixos aqui, nunca vêm da ficha. O cadastro guarda sempre o vodka.exe, mesmo quando a pessoa escolhe o launcher.
+    const string VodkaGame = "vodka.exe", VodkaLauncher = "vodka-launcher.exe";
+    static bool IsFile(string path, string name) => Path.GetFileName(path).Equals(name, StringComparison.OrdinalIgnoreCase);
+    static string Beside(string path, string name) => Path.Combine(Path.GetDirectoryName(path)!, name);
     static string Label(LocalGameRegistration? entry) => entry?.Metadata?.Title is { Length: > 0 } title ? title
         : Path.GetFileName(entry?.Executable ?? "") is { Length: > 0 } file ? file : "entrada sem título";
     public static bool ValidRuntimeContent(string path)
@@ -66,10 +71,13 @@ public sealed class LocalGameStore(string directory)
         }
         if (!Path.IsPathFullyQualified(item.Executable) || !Path.IsPathFullyQualified(item.WorkingDirectory)) throw new InvalidDataException("Informe caminhos absolutos para a instalação local.");
         var executable = Path.GetFullPath(item.Executable);
+        if (IsFile(executable, VodkaLauncher)) executable = Beside(executable, VodkaGame);
         var folder = Path.GetFullPath(item.WorkingDirectory).TrimEnd(Path.DirectorySeparatorChar);
         if (!File.Exists(executable) || !Directory.Exists(folder) || !executable.Equals(GameLibrary.SafeInside(folder, Path.GetRelativePath(folder, executable)), StringComparison.OrdinalIgnoreCase)
             || !Path.GetExtension(executable).Equals(".exe", StringComparison.OrdinalIgnoreCase) || GameLibrary.IsHelper(Path.GetFileName(executable)))
             throw new InvalidDataException("Executável jogável local não encontrado dentro da instalação.");
+        if (IsFile(executable, VodkaGame) && !File.Exists(Beside(executable, VodkaLauncher)))
+            throw new InvalidDataException("O vodka-launcher.exe precisa estar na mesma pasta do vodka.exe para abrir o jogo com o perfil ativo.");
         if (item.Metadata == null || string.IsNullOrWhiteSpace(item.Metadata.Title) || item.Metadata.Title.Length > 120 || item.Metadata.Title.Any(char.IsControl)
             || item.Metadata.Source != "local" || item.Metadata.StoreId != null || item.Metadata.Artwork == null)
             throw new InvalidDataException("A ficha local precisa de título e artes próprios, sem identidade Steam.");
@@ -105,9 +113,10 @@ public sealed class LocalGameStore(string directory)
             foreach (var entry in Load()) {
                 try {
                     var item = Validate(entry);
-                    games.Add(new(Identity(item), item.Metadata.Title, item.Executable, item.Executable,
+                    var vodka = IsFile(item.Executable, VodkaGame);
+                    games.Add(new(Identity(item), item.Metadata.Title, vodka ? Beside(item.Executable, VodkaLauncher) : item.Executable, item.Executable,
                         Folder: item.WorkingDirectory, ProcessArgument: item.ContentPath, LaunchDirectory: item.WorkingDirectory, LocalMetadata: item.Metadata,
-                        LaunchArguments: item.ContentPath == null ? null : ["-f", "-g", item.ContentPath], Choices: item.Choices, ChoiceLabel: item.ChoiceLabel));
+                        LaunchArguments: vodka ? ["--play"] : item.ContentPath == null ? null : ["-f", "-g", item.ContentPath], Choices: item.Choices, ChoiceLabel: item.ChoiceLabel));
                 } catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or NullReferenceException) { notes.Add(Label(entry) + ": instalação local cadastrada indisponível."); }
             }
         } catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { notes.Add("Cadastro local temporariamente indisponível; biblioteca existente preservada."); }
