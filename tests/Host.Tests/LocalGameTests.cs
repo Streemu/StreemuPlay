@@ -65,6 +65,27 @@ static class LocalGameTests
             Check(!runtimeLaunch.UseShellExecute && runtimeLaunch.ArgumentList.SequenceEqual(new[] { "-f", "-g", content }) && runtimeGame.ProcessArgument == content, "runtime inicia conteúdo exato em fullscreen sem shell");
             Check(WindowsGames.RuntimeCommandMatches("eglantine.exe -f -g \"" + content + "\"", content)
                 && !WindowsGames.RuntimeCommandMatches("eglantine.exe -f -g \"" + content + "-outro\"", content), "runtime identifica somente o conteúdo esperado");
+            // VODKA: abre pelo launcher com --play e acompanha o vodka.exe; a ficha continua sem poder informar argumentos.
+            var vodkaFolder = Path.Combine(root, "vodka"); Directory.CreateDirectory(vodkaFolder);
+            var vodkaGame = Path.Combine(vodkaFolder, "vodka.exe"); File.WriteAllText(vodkaGame, "fixture, never executed");
+            var vodkaLauncher = Path.Combine(vodkaFolder, "vodka-launcher.exe");
+            var vodkaData = Path.Combine(root, "vodka-data"); var vodkaStore = new LocalGameStore(vodkaData);
+            var vodkaRegistration = new LocalGameRegistration(vodkaGame, vodkaFolder, metadata with { Artwork = new(cover, cover, "local", "local") });
+            bool VodkaRefused(LocalGameRegistration item) {
+                File.WriteAllText(manifest, JsonSerializer.Serialize(item));
+                try { vodkaStore.Import(manifest); return false; } catch (InvalidDataException) { return true; }
+            }
+            Check(VodkaRefused(vodkaRegistration), "vodka.exe sem o launcher ao lado é recusado");
+            File.WriteAllText(vodkaLauncher, "fixture, never executed");
+            Check(VodkaRefused(vodkaRegistration with { Arguments = "--play" }), "argumento na ficha continua recusado, mesmo o do VODKA");
+            Check(!VodkaRefused(vodkaRegistration) && !VodkaRefused(vodkaRegistration with { Executable = vodkaLauncher }), "aceitar tanto o vodka.exe quanto o launcher");
+            var vodkaEntry = new GameLibrary(vodkaData, false, Path.Combine(root, "no-steam"), []).Games.Single();
+            var vodkaLaunch = WindowsGames.LaunchInfo(vodkaEntry);
+            Check(!vodkaLaunch.UseShellExecute && vodkaLaunch.FileName == vodkaLauncher && vodkaLaunch.WorkingDirectory == vodkaFolder && vodkaLaunch.ArgumentList.SequenceEqual(new[] { "--play" }), "VODKA abre pelo launcher no perfil ativo");
+            Check(vodkaEntry.ProcessPath == vodkaGame && vodkaEntry.ProcessArgument == null && LaunchChoices.Matches(vodkaEntry, new Running(7, vodkaGame)) && !LaunchChoices.Matches(vodkaEntry, new Running(8, vodkaLauncher)), "o jogo acompanhado é o vodka.exe, nunca o launcher");
+            Check(LaunchChoices.ForProcess(vodkaEntry, new Running(7, vodkaGame)).LaunchArguments!.SequenceEqual(new[] { "--play" }), "retomar o jogo aberto conserva a abertura");
+            File.Delete(vodkaLauncher);
+            Check(new GameLibrary(vodkaData, false, Path.Combine(root, "no-steam"), []).Games.Count == 0, "launcher removido deixa o cadastro indisponível em vez de abrir errado");
             var newFolder = Path.Combine(root, "emulator-2.5"); Directory.CreateDirectory(newFolder);
             var newEmulator = Path.Combine(newFolder, "eglantine.exe"); File.WriteAllText(newEmulator, "fixture, never executed");
             var nup = Path.Combine(root, "Game translated.nup");
